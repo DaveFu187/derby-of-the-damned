@@ -38,6 +38,13 @@ namespace DerbyOfTheDamned
         TimeExpired = 2
     }
 
+    /// <summary>Pass 9: AI difficulty. Easy is the default and blocks softer.</summary>
+    public enum DerbyDifficulty
+    {
+        Easy = 0,
+        Normal = 1
+    }
+
     public enum DirtyMove
     {
         None = 0,
@@ -76,6 +83,7 @@ namespace DerbyOfTheDamned
         public DirtyMove Dirty;     // AI asks for a dirty move (Pass 5)
         public bool PowerPressed;   // edge-triggered monster power (Pass 5)
         public bool BackSkating;    // player holds back: face up the track, move back (Pass 6)
+        public float CruiseSpeed;   // Pass 9: minimum pace the skater holds (0 = off). Blockers use this.
 
         // Direct (player) control: move along a flat world direction, camera-relative.
         public bool DirectMove;
@@ -126,8 +134,11 @@ namespace DerbyOfTheDamned
         // Player direct-move feel (WASD, camera-relative). Smoother than the AI steer model:
         // softer acceleration, a smooth turn rate, and a lane-edge assist so pushing
         // across the oval glides along the line instead of stalling on it.
-        public const float PlayerAcceleration = 17.0f;
-        public const float PlayerTurnRateDegrees = 420f;
+        // Pass 9: snappier player controls. Quicker start-up, quicker turns, and a faster
+        // turn rate at low speed. Top speeds stay the same.
+        public const float PlayerAcceleration = 34.0f;
+        public const float PlayerTurnRateDegrees = 560f;
+        public const float PlayerLowSpeedTurnRateDegrees = 760f;
         public const float PlayerCoastDeceleration = 2.6f;
         public const float LaneAssistBand = 1.8f;
         public const float BurstAcceleration = 70f;
@@ -142,14 +153,39 @@ namespace DerbyOfTheDamned
         // Blocking
         public const float BlockRange = 2.3f;
         public const float BlockCooldown = 0.65f;
-        public const float BlockImpulseJammer = 9.7f;
+        // Pass 9: softer blocks. A block slows and redirects the jammer instead of gluing her.
+        public const float BlockImpulseJammer = 8.4f;
         public const float BlockImpulseOther = 7.5f;
-        public const float BlockSlowJammer = 0.60f;
-        public const float BlockSlowOther = 0.80f;
+        public const float BlockSlowJammer = 0.70f;
+        public const float BlockSlowOther = 0.82f;
+        // Pass 9: hard block lockout so two clumps do not lock together forever.
+        public const float BlockContactCooldown = 1.1f;   // blocker cannot hard block again for this long
+        public const float BlockGraceSeconds = 0.8f;      // blocked jammer cannot be hard blocked again yet
 
         // Pack / engagement zone (simplified)
         public const float PackClusterRadius = 13.2f;
         public const float PackHalfLength = 14.3f;
+
+        // Pass 9: real jam flow. Blockers never park: they hold a cruising pace in the pack and
+        // only slow or angle in to block when the opposing jammer is close.
+        public const float BlockerCruiseSpeed = 9.0f;        // ft/s minimum pace in the pack
+        public const float BlockerEngageMinSpeed = 5.5f;     // ft/s minimum pace while angling in to block
+        public const float BlockerEngageRangeEasy = 8.5f;    // ft/s along the track where a blocker reacts (Easy)
+        public const float BlockerEngageRangeNormal = 13.0f;
+        public const float JammerPushThroughMargin = 2.5f;   // ft/s faster than a blocker to drive past her
+        public const float TurnTurboMinSpeed = 13.0f;        // ft/s needed to earn the turbo off a turn
+        public const float TurnTurboKick = 3.2f;             // ft/s kick on turn exit
+        public const float TurnTurboMultiplier = 1.12f;
+        public const float TurnTurboSeconds = 0.5f;
+        public const float TurnTurboCooldown = 3.5f;
+        // Easy AI (default): blockers block less often, from closer, and softer.
+        public const float AiBlockChanceEasy = 0.40f;
+        public const float AiBlockChanceNormal = 0.85f;
+        public const float AiBlockPowerEasy = 0.55f;
+        public const float AiBlockPowerNormal = 1.0f;
+        public const float AiBlockRangeScaleEasy = 0.85f;
+        public const float AiBlockRangeScaleNormal = 1.0f;
+        public const DerbyDifficulty DefaultDifficulty = DerbyDifficulty.Easy;
 
         // Plays
         public const float PlayCooldown = 5.0f;
@@ -269,6 +305,7 @@ namespace DerbyOfTheDamned
         public const int RosterRows = 10;
 
         // AI
+        public const float InputBufferSeconds = 0.15f;   // Pass 9: short grace buffer so an early press still fires
         public const float AiPlayThinkInterval = 0.45f;
         public const float AutoSwitchMinDistance = 18.7f;
         public const float AutoSwitchAdvantage = 8.8f;
@@ -280,6 +317,11 @@ namespace DerbyOfTheDamned
         public const float CameraPitchDegrees = 26f;
         public const float CameraOrbitSensitivity = 4f;
         public const float CameraOrbitDeadZone = 0.03f;
+        // Pass 9: the camera sits behind the controlled skater's facing and swings with it.
+        // Mouse look is a temporary orbit that eases back behind the skater.
+        public const float CameraFollowRateDegrees = 200f;       // deg/s swing toward the skater's facing
+        public const float CameraOrbitReturnDelay = 0.35f;       // s after the last look input before easing back
+        public const float CameraOrbitReturnRateDegrees = 160f;   // deg/s ease back behind the skater
 
         // Pass 6: back skating, pump momentum, soft inside edge.
         public const float BackSkateSpeedFactor = 0.72f;
@@ -799,6 +841,58 @@ namespace DerbyOfTheDamned
         {
             return Mathf.Clamp(2.8f + Mathf.Max(0f, jammerSpeed) * 0.30f, 2.8f, 9.0f);
         }
+
+        /// <summary>Pass 9: how close the opposing jammer must be before a blocker angles in.</summary>
+        public static float EngageRange(DerbyDifficulty difficulty)
+        {
+            return difficulty == DerbyDifficulty.Easy ? DerbyConstants.BlockerEngageRangeEasy : DerbyConstants.BlockerEngageRangeNormal;
+        }
+
+        /// <summary>Pass 9: chance that an AI blocker lands a block when one is in range.</summary>
+        public static float BlockChance(DerbyDifficulty difficulty)
+        {
+            return difficulty == DerbyDifficulty.Easy ? DerbyConstants.AiBlockChanceEasy : DerbyConstants.AiBlockChanceNormal;
+        }
+
+        /// <summary>Pass 9: strength of an AI block at this difficulty.</summary>
+        public static float BlockPowerScale(DerbyDifficulty difficulty)
+        {
+            return difficulty == DerbyDifficulty.Easy ? DerbyConstants.AiBlockPowerEasy : DerbyConstants.AiBlockPowerNormal;
+        }
+
+        /// <summary>Pass 9: range of an AI block at this difficulty.</summary>
+        public static float BlockRangeScale(DerbyDifficulty difficulty)
+        {
+            return difficulty == DerbyDifficulty.Easy ? DerbyConstants.AiBlockRangeScaleEasy : DerbyConstants.AiBlockRangeScaleNormal;
+        }
+    }
+
+    /// <summary>Pass 9: jam flow rules shared by the game, the AI and the checks.</summary>
+    public static class DerbyFlow
+    {
+        /// <summary>Pass 9: a jammer moving clearly faster can drive past a blocker with her body.</summary>
+        public static bool JammerPushesPast(float jammerSpeed, float blockerSpeed)
+        {
+            return jammerSpeed >= blockerSpeed + DerbyConstants.JammerPushThroughMargin;
+        }
+
+        /// <summary>Pass 9: a jammer at pace leaving a turn earns a short turbo.</summary>
+        public static bool TurnTurboEarned(float jammerSpeed)
+        {
+            return jammerSpeed >= DerbyConstants.TurnTurboMinSpeed;
+        }
+
+        /// <summary>Pass 9: blockers keep a minimum pace in the pack and never park.</summary>
+        public static float BlockerCruiseSpeed(bool jammerNear)
+        {
+            return jammerNear ? DerbyConstants.BlockerEngageMinSpeed : DerbyConstants.BlockerCruiseSpeed;
+        }
+
+        /// <summary>Pass 9: a hard block needs a break before it can lock the jammer again.</summary>
+        public static bool CanHardBlock(float blockerContactCooldown, bool jammerHasGrace)
+        {
+            return blockerContactCooldown <= 0f && !jammerHasGrace;
+        }
     }
 
     /// <summary>Contact math: a blocked jammer loses speed and takes a launch impulse.</summary>
@@ -1031,7 +1125,7 @@ namespace DerbyOfTheDamned
         }
     }
 
-    /// <summary>Pass 6 mouse/controller camera orbit math.</summary>
+    /// <summary>Pass 6 mouse/controller camera orbit math. Pass 9: the camera follows facing.</summary>
     public static class DerbyOrbit
     {
         public static float ApplyLookYaw(float yawDegrees, float lookInput, float degreesPerUnit, float deadZone)
@@ -1048,6 +1142,25 @@ namespace DerbyOfTheDamned
         public static Quaternion Rotation(float pitchDegrees, float baseYawDegrees, float orbitYawDegrees)
         {
             return Quaternion.Euler(pitchDegrees, baseYawDegrees + orbitYawDegrees, 0f);
+        }
+
+        /// <summary>Pass 9: swing the follow yaw toward the controlled skater's facing heading.</summary>
+        public static float FollowYaw(float currentYaw, float skaterHeadingDeg, float rateDegPerSec, float dt)
+        {
+            float next = Mathf.MoveTowardsAngle(currentYaw, skaterHeadingDeg, Mathf.Max(0f, rateDegPerSec) * Mathf.Max(0f, dt));
+            return Wrap(next);
+        }
+
+        /// <summary>Pass 9: ease a temporary mouse orbit back behind the skater.</summary>
+        public static float ReturnOrbit(float orbitYawDeg, float rateDegPerSec, float dt)
+        {
+            return Wrap(Mathf.MoveTowardsAngle(orbitYawDeg, 0f, Mathf.Max(0f, rateDegPerSec) * Mathf.Max(0f, dt)));
+        }
+
+        /// <summary>Pass 9: yaw the camera sits at behind a skater facing this heading.</summary>
+        public static float BehindYaw(float skaterHeadingDeg)
+        {
+            return Wrap(skaterHeadingDeg);
         }
 
         /// <summary>Pass 7: middle click is the power key now, so Home is the camera reset.</summary>
@@ -1232,6 +1345,12 @@ namespace DerbyOfTheDamned
         public static bool IsLossEvent(int previousTier, int tier)
         {
             return tier < previousTier;
+        }
+
+        /// <summary>Pass 9: banner text when the jammer passes a blocker and the score ticks up.</summary>
+        public static string PassBanner(int points, string teamName)
+        {
+            return "PASSED! +" + Mathf.Max(0, points) + " - " + (teamName ?? string.Empty).ToUpperInvariant();
         }
     }
 }

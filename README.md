@@ -544,3 +544,154 @@ Not viewed in Play mode: this pass was checked by headless slice checks only.
 5. Watch facing: strips face south (toward the camera), so a skater moving
    away from the camera still shows the south-facing action pose during the
    strip. The idle sheet still uses all 8 directions.
+
+## Pass 9 update (real jam flow, controls, camera behind the skater, roster fix)
+
+### What real WFTDA roller derby does (research)
+
+Sources: WFTDA rules at [rules.wftda.com](https://rules.wftda.com/) (current book
+dated January 1, 2025): [1. Parameters](https://rules.wftda.com/01_params.html),
+[2. Gameplay](https://rules.wftda.com/02_gameplay.html),
+[3. Scoring](https://rules.wftda.com/03_scoring.html),
+[4. Penalties](https://rules.wftda.com/04_penalties.html), and the
+[Summary](https://rules.wftda.com/summary.html); plus WFTDA's
+[Roller Derby Basics](https://static.wftda.com/files/derby-basics/roller-derby-basics.pdf)
+and [positions FAQ](https://wftda.org/faq/derby-positions).
+
+- **Jam length:** a jam lasts up to 2 minutes. At least 30 seconds (lineup time)
+must pass between jams. The Lead Jammer can call the jam off early by putting
+hands on hips.
+- **Scoring:** jammers score 1 point every time they lap an opposing Blocker
+(they pass that opponent twice in a row). Both jammers start behind the pack, so
+the first trip through earns no points; it earns Lead. Points start on the next
+trip, up to 4 per trip against a full pack.
+- **The pack:** the largest group of in-bounds, upright Blockers from both teams
+within 10 ft of each other. It moves counter-clockwise. All Blockers share the job
+of keeping it together, and breaking the pack on purpose is illegal. Blockers can
+only engage inside the engagement zone, 20 ft ahead and 20 ft behind the pack.
+- **The jammer:** she must physically get through the pack to earn Lead and score.
+The rules do not force her to stay in the pack; once through she circles back to
+score. Speed and weaving are tactics, not rules. The first jammer through legally
+is Lead.
+- **Legal blocking:** block with the torso, arms above the elbow and legs above
+mid-thigh, to the front and sides of the opponent. No blocking to the back. No
+tripping (contact below mid-thigh to the wheels is illegal). No blocking while out
+of bounds, down, stopped, or moving clockwise. Cutting the track is illegal.
+Penalties cost 30 seconds of jam time; seven penalties is a foul out.
+- **How blockers stop a jammer:** they stay on their feet and move with the pack,
+angle in to the front and sides, slow her down, and can shepherd her into the rail.
+Slowing is legal. Standing still to block is not: a 2025 rule change says a skater
+who stays stopped and impedes an opponent should be penalised.
+
+**What was wrong with our game compared to that:**
+
+1. Blockers parked. They steered to a fixed spot and braked when they reached it,
+so both teams formed two standing clumps. Real blockers must keep skating with
+the pack.
+2. Blocking glued the jammer. A block pushed her back hard and cut her speed to
+60% with a short 0.65 s blocker cooldown and no jammer grace, so once the clumps
+met nobody got through.
+3. The jammer had no real way past. The AI jammer only dashed, and a body
+collision pushed both skaters equally, so a faster jammer could not drive
+through.
+4. No difficulty level. The only AI setting was hard, so the player's jammer
+rarely completed a lap and scored.
+5. Snapshots of real rules we already got right: 2-minute jam, 1 point per
+blocker after the initial pass, Lead Jammer call-off. Our elbow and trip are
+arcade "dirty moves" that only count when the ref sees them. In real WFTDA they
+are illegal every time (back blocks, elbows and tripping are fouls).
+
+### What changed in Pass 9
+
+- **Pack flow (`SkaterAI.ThinkBlocker`, `Skater`, `DerbyFlow`):** blockers no
+longer seek a parked spot. A blocker skates around the oval in her formation
+lane at cruise pace and only slows or angles in when the opposing jammer is
+within `BlockerEngageRangeEasy` 8.5 ft (Easy) or 13 ft (Normal).
+  - Minimum cruising speed: `BlockerCruiseSpeed` 9.0 ft/s in the pack, and
+    `BlockerEngageMinSpeed` 5.5 ft/s while angling in to block. Blocker top
+    speed is still 13.0 ft/s.
+  - `Skater.TickSteer` enforces the minimum pace through `SkaterInput.CruiseSpeed`.
+- **The jammer has ways past:**
+  - Weave: AI jammer now picks from 7 lanes (was 5) to find the gap between two
+    blockers, and dashes at the gap.
+  - Push-through: in `DerbyGame.ResolveCollisions`, if a jammer is at least
+    `JammerPushThroughMargin` 2.5 ft/s faster than a blocker in front of her, she
+    drives past: the blocker slides sideways off her line and the jammer keeps
+    97% of her speed. A slower jammer still gets bumped normally.
+  - Turbo off the turn: a jammer leaving a turn at `TurnTurboMinSpeed` 13 ft/s
+    or more earns a kick of `TurnTurboKick` 3.2 ft/s and a x1.12 boost for
+    `TurnTurboSeconds` 0.5 s, on a 3.5 s cooldown (`Skater.UpdateTurnTurbo`,
+    `DerbyTrack.IsInTurn`). This works for the player's jammer too.
+- **Blocking slows and redirects, it does not glue:** jammer block slow goes from
+0.60 to `BlockSlowJammer` 0.70, jammer block impulse from 9.7 to
+`BlockImpulseJammer` 8.4. A hard block now starts `BlockContactCooldown` 1.1 s on
+the blocker and `BlockGraceSeconds` 0.8 s on the jammer. During grace a further
+block is only a light bump (20% impulse, no slow).
+- **Easy AI difficulty (default):** `DerbyDifficulty.Easy` is the default
+(`DefaultDifficulty`), with `DerbyDifficulty.Normal` available. On Easy, AI
+blockers land 40% of blocks (Normal 85%), blocks hit at 55% power (Normal 100%),
+block range is 0.85x and they react at 8.5 ft instead of 13 ft. The AI jammer
+does not dash on Easy. The HUD shows `AI EASY` in the Cryptids play panel.
+- **Score ticks up:** passing a scoring blocker flashes the scoreboard gold and
+shows a gold `+1` (or `+N`) next to the score, plus the banner
+`PASSED! +1 - <TEAM>` (`DerbyScoring.PassBanner`).
+- **Two Draculas fixed:** the bench skater always used the pivot's art row
+(Vlad, row 7). After one sub the rink slot showed Vlad's art, and a second sub
+could bring the bench's Vlad row in beside him, so the Ghastly Monsters showed
+two Vlads. Now an incoming substitute keeps the outgoing slot's monster art
+(`DerbyArt.SubIncomingRow`, used in `DerbyGame.CompleteSub`), so the five rink
+slots always show five different monsters. All ten roster monsters are used once
+across both teams. A new check (`CheckNoDuplicateMonstersOnTeam`) checks the
+spawn roster and simulates three rounds of subs into every slot.
+- **Snappier controls:**
+  - `PlayerAcceleration` 17 -> 34 ft/s^2: 0 to top speed in about 0.56 s (was 1.13 s).
+  - `PlayerTurnRateDegrees` 420 -> 560 deg/s at speed.
+  - New `PlayerLowSpeedTurnRateDegrees` 760 deg/s at rest, blending down to
+    560 deg/s at top speed.
+  - Top speeds unchanged: jammer 19.2 ft/s, blocker 13.0 ft/s.
+  - Input: keys are read every frame directly (there is no input queue in the
+    player path). A new 0.15 s grace buffer (`InputBufferSeconds`) holds an early
+    Shift dash press and fires it on the first frame the dash is ready, so the
+    press is not dropped.
+- **Camera behind the skater (`DerbyGame.UpdateCameraPose`, `HandleCameraOrbit`,
+  `DerbyOrbit`):** the camera yaw now follows the controlled skater's facing
+  heading at `CameraFollowRateDegrees` 200 deg/s, so the camera sits behind her
+  back and swings with her, including when she faces up the track and skates
+  backwards. Mouse look or right stick stays a temporary orbit on top of that:
+  it holds for `CameraOrbitReturnDelay` 0.35 s after the last look input, then
+eases back at `CameraOrbitReturnRateDegrees` 160 deg/s. Home still resets it.
+- **Tutorial and docs:** tutorial steps now describe the moving pack, legal
+  blocking, the ways past (gap, push-through, dash, turn turbo), Easy AI, the
+  score tick, and the camera behind the skater. README and
+  `Docs/roller-derby-slice.md` are updated.
+- `DerbySliceChecks` now runs 2745 checks: flow and difficulty (cruise speed,
+  contact cooldown, grace, push-through, turn turbo, score banner), no duplicate
+  monster per team at spawn and after subs, camera follows facing, and Pass 9
+  control numbers. Compile passed with zero errors. Unity batch run:
+  **2745 passed, 0 failed**.
+
+### Pass 9: what to check in Play mode
+
+1. Flow: start a jam and watch the pack without touching anything. Blockers
+   should keep skating around the oval in a loose group, not stand in a clump.
+   When your jammer gets close they should slow and angle in to block.
+2. Getting past: skate your jammer into the pack. Try a gap at speed, hold
+   Shift to dash, and build speed out of a turn. Blocked hits should slow and
+   bounce you, then let you go after a moment. You should get through and
+   complete laps in a 2-minute jam.
+3. Scoring: when the jammer passes an opposing blocker after the first trip,
+   the score should go up, flash gold, show `+1` and the `PASSED!` banner.
+4. Two Vlads: press B to sub, then sub again (or let the AI sub). The Ghastly
+   Monsters should always show five different monsters; no second Vlad.
+5. Controls: start from rest and hold W. The skater should reach top speed in
+   about half a second. Tap A/D: turning should feel quick even from a
+   standstill. Top speed should feel the same as Pass 8. Press Shift just before
+   the dash is ready; it should still fire.
+6. Camera: skate straight; the camera should sit behind your skater. Hold S to
+   back skate; the camera should swing to stay behind her back. Move the mouse
+   to look around; it should hold while you move it, then ease back behind the
+   skater. Home should snap it back at once.
+
+Not viewed in Play mode: this pass was checked by compile and headless slice
+checks only. The AI flow, blocking feel, camera swing and control feel need a
+Play-mode pass by Dave.

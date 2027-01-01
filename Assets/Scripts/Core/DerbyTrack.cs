@@ -86,6 +86,13 @@ namespace DerbyOfTheDamned
             return new Vector3(-Mathf.Sin(leftPhi), 0f, Mathf.Cos(leftPhi));
         }
 
+        /// <summary>Pass 9: true when this centreline position is in one of the two turns.</summary>
+        public bool IsInTurn(float unwrappedS)
+        {
+            float s = Mathf.Repeat(unwrappedS, Length);
+            return (s >= 2f * L && s < 2f * L + ArcLength) || s >= 4f * L + ArcLength;
+        }
+
         /// <summary>Heading in degrees for a direction vector (0 = +Z, 90 = +X).</summary>
         public static float HeadingDegrees(Vector3 direction)
         {

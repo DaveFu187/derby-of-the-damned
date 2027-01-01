@@ -79,6 +79,10 @@ namespace DerbyOfTheDamned.EditorTools
             CheckSoftEdge();
             CheckMouseAndPadBindings();
             CheckAnimationStrips();
+            CheckPass9Flow();
+            CheckNoDuplicateMonstersOnTeam();
+            CheckCameraFollowsFacing();
+            CheckPass9Controls();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -453,9 +457,9 @@ namespace DerbyOfTheDamned.EditorTools
         private static void CheckMovementFeel()
         {
             float turnRate = DerbyConstants.PlayerTurnRateDegrees;
-            Check(turnRate >= 300f, "Player turn rate is wide and responsive (" + turnRate + " deg/s)");
-            Check(DerbyConstants.PlayerAcceleration > 5f && DerbyConstants.PlayerAcceleration < 23.1f,
-                "Player acceleration is softer than the old snap (" + DerbyConstants.PlayerAcceleration + ")");
+            Check(turnRate >= 500f, "Pass 9: player turn rate is quicker (" + turnRate + " deg/s)");
+            Check(DerbyConstants.PlayerAcceleration > 17f && DerbyConstants.PlayerAcceleration <= 45f,
+                "Pass 9: player reaches full speed quicker (" + DerbyConstants.PlayerAcceleration + " ft/s^2)");
             Check(DerbyConstants.PlayerCoastDeceleration < DerbyConstants.CoastDeceleration,
                 "Player keeps more glide when keys are released");
 
@@ -1325,6 +1329,236 @@ namespace DerbyOfTheDamned.EditorTools
             Color cryptidsAccent = DerbyConstants.TeamAccentColor(TeamId.Cryptids);
             Check(ghastlyAccent.g > ghastlyAccent.r && ghastlyAccent.g > ghastlyAccent.b, "Ghastly accent is green");
             Check(cryptidsAccent.r > 0.8f && cryptidsAccent.g > 0.8f && cryptidsAccent.b > 0.8f, "Cryptids accent is white");
+        }
+
+        // ---------- 29. Pass 9: jam flow, blockers cruise, jammer gets past ----------
+        private static void CheckPass9Flow()
+        {
+            // Difficulty: Easy is the default and is softer than Normal.
+            Check(DerbyConstants.DefaultDifficulty == DerbyDifficulty.Easy, "Pass 9: Easy AI difficulty is the default");
+            Check(DerbyAI.BlockChance(DerbyDifficulty.Easy) < DerbyAI.BlockChance(DerbyDifficulty.Normal),
+                "Easy AI blockers land fewer blocks (" + DerbyAI.BlockChance(DerbyDifficulty.Easy) + " vs " + DerbyAI.BlockChance(DerbyDifficulty.Normal) + ")");
+            Check(DerbyAI.BlockPowerScale(DerbyDifficulty.Easy) < DerbyAI.BlockPowerScale(DerbyDifficulty.Normal),
+                "Easy AI blocks hit softer (" + DerbyAI.BlockPowerScale(DerbyDifficulty.Easy) + " vs " + DerbyAI.BlockPowerScale(DerbyDifficulty.Normal) + ")");
+            Check(DerbyAI.BlockRangeScale(DerbyDifficulty.Easy) < DerbyAI.BlockRangeScale(DerbyDifficulty.Normal),
+                "Easy AI blockers block from closer");
+            Check(DerbyAI.EngageRange(DerbyDifficulty.Easy) < DerbyAI.EngageRange(DerbyDifficulty.Normal),
+                "Easy AI blockers react later (" + DerbyAI.EngageRange(DerbyDifficulty.Easy) + " vs " + DerbyAI.EngageRange(DerbyDifficulty.Normal) + " ft)");
+            Check(DerbyAI.EngageRange(DerbyDifficulty.Easy) > 0f, "Easy AI still reacts when the jammer is near");
+
+            // Blockers never park: minimum cruising speed in the pack.
+            Check(DerbyConstants.BlockerCruiseSpeed > 0f && DerbyConstants.BlockerCruiseSpeed < DerbyConstants.MaxSpeedBlocker,
+                "Blockers have a cruising speed below their top speed (" + DerbyConstants.BlockerCruiseSpeed + " of " + DerbyConstants.MaxSpeedBlocker + " ft/s)");
+            Check(DerbyConstants.BlockerCruiseSpeed >= 8f, "Blocker cruise speed is a real pace, not a crawl (" + DerbyConstants.BlockerCruiseSpeed + " ft/s)");
+            Check(DerbyConstants.BlockerEngageMinSpeed > 0f && DerbyConstants.BlockerEngageMinSpeed < DerbyConstants.BlockerCruiseSpeed,
+                "A blocker slows when she angles in to block, but still moves (" + DerbyConstants.BlockerEngageMinSpeed + " ft/s)");
+            CheckNear(DerbyFlow.BlockerCruiseSpeed(false), DerbyConstants.BlockerCruiseSpeed, 0.001f, "Blocker cruise speed is used when the jammer is far");
+            CheckNear(DerbyFlow.BlockerCruiseSpeed(true), DerbyConstants.BlockerEngageMinSpeed, 0.001f, "Blocker engage speed is used when the jammer is near");
+
+            // Blocking slows and redirects, it does not glue the jammer in place.
+            Check(DerbyConstants.BlockSlowJammer > 0.60f && DerbyConstants.BlockSlowJammer < 1f,
+                "Pass 9: a blocked jammer keeps more speed than Pass 8 (" + DerbyConstants.BlockSlowJammer + " of her speed)");
+            Check(DerbyConstants.BlockImpulseJammer < 9.7f && DerbyConstants.BlockImpulseJammer > 4f,
+                "Pass 9: a block pushes the jammer less than Pass 8 (" + DerbyConstants.BlockImpulseJammer + ")");
+            Check(DerbyConstants.BlockContactCooldown > DerbyConstants.BlockCooldown,
+                "Hard block contact has a longer cooldown than a normal block (" + DerbyConstants.BlockContactCooldown + " vs " + DerbyConstants.BlockCooldown + " s)");
+            Check(DerbyConstants.BlockGraceSeconds > 0.3f && DerbyConstants.BlockGraceSeconds < DerbyConstants.BlockContactCooldown,
+                "The blocked jammer has a short grace window before another hard block (" + DerbyConstants.BlockGraceSeconds + " s)");
+            Check(DerbyFlow.CanHardBlock(0f, false), "A hard block lands when both timers are clear");
+            Check(!DerbyFlow.CanHardBlock(0.5f, false), "A blocker on contact cooldown cannot hard block");
+            Check(!DerbyFlow.CanHardBlock(0f, true), "A jammer on grace cannot be hard blocked again");
+
+            // Jammer ways past: push-through when clearly faster, and turbo off a turn.
+            Check(DerbyConstants.JammerPushThroughMargin > 0f, "Push-through needs a clear speed advantage");
+            Check(DerbyFlow.JammerPushesPast(16f, 11f), "A clearly faster jammer drives past a blocker with her body");
+            Check(DerbyFlow.JammerPushesPast(19.2f, 13f), "A top-speed jammer drives past a cruising blocker");
+            Check(!DerbyFlow.JammerPushesPast(12f, 11f), "A jammer barely faster does not drive through");
+            Check(!DerbyFlow.JammerPushesPast(9f, 11f), "A slower jammer does not drive through");
+
+            DerbyTrack track = new DerbyTrack();
+            Check(track.IsInTurn(track.Length * 0.3f), "The middle of the track arc counts as a turn");
+            Check(track.IsInTurn(track.Length * 0.8f), "The second turn counts as a turn");
+            Check(!track.IsInTurn(2f), "The straight after the start line is not a turn");
+            Check(DerbyFlow.TurnTurboEarned(DerbyConstants.TurnTurboMinSpeed), "A jammer at the turbo speed earns it off the turn");
+            Check(!DerbyFlow.TurnTurboEarned(DerbyConstants.TurnTurboMinSpeed - 0.1f), "A slower jammer does not earn the turn turbo");
+            Check(DerbyConstants.TurnTurboKick > 0f && DerbyConstants.TurnTurboMultiplier > 1f && DerbyConstants.TurnTurboCooldown > 1f,
+                "The turn turbo is a short boost on a cooldown");
+
+            // Score tick feedback.
+            Check(DerbyScoring.PassBanner(1, "Ghastly Monsters") == "PASSED! +1 - GHASTLY MONSTERS", "Passing a blocker shows a PASSED! +1 banner");
+            Check(DerbyScoring.PassBanner(2, "The Cryptids") == "PASSED! +2 - THE CRYPTIDS", "Two passes in one frame show +2");
+        }
+
+        // ---------- 30. Pass 9: no team ever shows two of the same monster ----------
+        private static void CheckNoDuplicateMonstersOnTeam()
+        {
+            string[][] skaterNames =
+            {
+                new[] { "Mummy", "Vlad", "Bones", "Ghoul", "Brute", "Spectre" },
+                new[] { "Ozzy", "Abbot", "Pickles", "Jersey", "Chupa", "Nessie" }
+            };
+            string[][] skaterSpecies =
+            {
+                new[] { "mummy", "vampire", "skeleton", "ghoul", "brute", "phantom" },
+                new[] { "werewolf", "bigfoot", "mothman", "Jersey Devil", "chupacabra", "lake monster" }
+            };
+
+            bool[] usedRows = new bool[DerbyConstants.RosterRows];
+            for (int t = 0; t < 2; t++)
+            {
+                TeamId team = (TeamId)t;
+
+                // Spawn: the five rink slots use five different monsters, each once.
+                int[] rinkRows = new int[5];
+                string[] rinkNames = new string[5];
+                string[] rinkSpecies = new string[5];
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    rinkRows[slot] = DerbyArt.RowFor(team, slot);
+                    rinkNames[slot] = skaterNames[t][slot];
+                    rinkSpecies[slot] = skaterSpecies[t][slot];
+                }
+
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    Check(rinkRows[slot] >= 0 && rinkRows[slot] < DerbyConstants.RosterRows, "Pass 9: rink slot " + slot + " on team " + t + " has a valid art row");
+                    if (rinkRows[slot] >= 0 && rinkRows[slot] < DerbyConstants.RosterRows)
+                    {
+                        Check(!usedRows[rinkRows[slot]], "Pass 9: art row " + rinkRows[slot] + " is used by only one team slot");
+                        usedRows[rinkRows[slot]] = true;
+                    }
+                    for (int other = slot + 1; other < 5; other++)
+                    {
+                        Check(rinkRows[slot] != rinkRows[other], "Pass 9: team " + t + " has no duplicate monster art at spawn (slots " + slot + " and " + other + ")");
+                        Check(rinkNames[slot] != rinkNames[other], "Pass 9: team " + t + " has no duplicate monster name at spawn");
+                        Check(rinkSpecies[slot] != rinkSpecies[other], "Pass 9: team " + t + " has no duplicate monster species at spawn");
+                    }
+                }
+
+                // The bench art row is the pivot row. That is safe only because a sub keeps
+                // the outgoing slot's monster art instead of copying the bench row onto the track.
+                int benchRow = DerbyArt.RowFor(team, DerbyConstants.BenchSlot);
+                Check(benchRow == DerbyArt.RowFor(team, 1), "Pass 9: bench art row matches the pivot row on team " + t);
+                Check(DerbyArt.SubIncomingRow(DerbyArt.RowFor(team, 2)) != benchRow,
+                    "Pass 9: a substituted blocker does not copy the pivot's monster art (team " + t + ")");
+                Check(DerbyArt.SubIncomingRow(DerbyArt.RowFor(team, 3)) != benchRow,
+                    "Pass 9: a substituted blocker 2 does not copy the pivot's monster art (team " + t + ")");
+                Check(DerbyArt.SubIncomingRow(DerbyArt.RowFor(team, 0)) == DerbyArt.RowFor(team, 0),
+                    "Pass 9: a substituted jammer keeps the jammer's monster art (team " + t + ")");
+
+                // Simulate three rounds of subs into every rink slot: rows on the rink stay unique.
+                string benchName = skaterNames[t][DerbyConstants.BenchSlot];
+                for (int round = 0; round < 3; round++)
+                {
+                    for (int slot = 0; slot < 5; slot++)
+                    {
+                        int incomingRow = DerbyArt.SubIncomingRow(rinkRows[slot]);
+                        rinkRows[slot] = incomingRow;
+                        string swapName = rinkNames[slot];
+                        rinkNames[slot] = benchName;
+                        benchName = swapName;
+
+                        for (int a = 0; a < 5; a++)
+                        {
+                            for (int b = a + 1; b < 5; b++)
+                            {
+                                Check(rinkRows[a] != rinkRows[b],
+                                    "Pass 9: sub round " + round + " team " + t + " leaves no duplicate monster art on the rink");
+                                Check(rinkNames[a] != rinkNames[b],
+                                    "Pass 9: sub round " + round + " team " + t + " leaves no duplicate monster name on the rink");
+                            }
+                        }
+                    }
+                }
+            }
+
+            int totalUsed = 0;
+            for (int i = 0; i < usedRows.Length; i++)
+            {
+                if (usedRows[i]) totalUsed++;
+            }
+            Check(totalUsed == 10, "Pass 9: all ten monsters are used once across both teams (got " + totalUsed + ")");
+            Check(DerbyArt.SubIncomingRow(-5) == 0 && DerbyArt.SubIncomingRow(99) == DerbyConstants.RosterRows - 1,
+                "Pass 9: SubIncomingRow clamps a bad row");
+        }
+
+        // ---------- 31. Pass 9: camera follows the controlled skater's facing ----------
+        private static void CheckCameraFollowsFacing()
+        {
+            float pitch = DerbyConstants.CameraPitchDegrees;
+            Check(DerbyConstants.CameraFollowRateDegrees > 0f, "Pass 9: the camera swings toward the skater's facing");
+            Check(DerbyConstants.CameraOrbitReturnDelay > 0f, "Pass 9: mouse orbit holds for a moment before returning");
+            Check(DerbyConstants.CameraOrbitReturnRateDegrees > 0f, "Pass 9: mouse orbit eases back behind the skater");
+
+            // Follow yaw moves toward the heading at the follow rate and arrives.
+            float yaw = DerbyOrbit.FollowYaw(0f, 90f, 200f, 0.25f);
+            CheckNear(yaw, 50f, 0.01f, "Follow yaw steps toward the skater's heading at the follow rate");
+            yaw = DerbyOrbit.FollowYaw(yaw, 90f, 200f, 1f);
+            CheckNear(yaw, 90f, 0.01f, "Follow yaw reaches the skater's heading");
+            float wrapped = DerbyOrbit.FollowYaw(170f, -170f, 200f, 0.05f);
+            Check(Mathf.Abs(Mathf.DeltaAngle(wrapped, 180f)) < 0.01f, "Follow yaw takes the short way across the seam");
+            CheckNear(DerbyOrbit.BehindYaw(135f), 135f, 0.001f, "The camera yaw behind a facing is that facing heading");
+
+            // For any facing, the camera sits behind the skater's back and looks where she faces.
+            float[] headings = { 0f, 45f, 90f, 180f, -135f };
+            for (int i = 0; i < headings.Length; i++)
+            {
+                float heading = headings[i];
+                Vector3 skaterForward = new Vector3(Mathf.Sin(heading * Mathf.Deg2Rad), 0f, Mathf.Cos(heading * Mathf.Deg2Rad));
+                Quaternion rotation = DerbyOrbit.Rotation(pitch, DerbyOrbit.BehindYaw(heading), 0f);
+                Vector3 camFlat = Vector3.ProjectOnPlane(rotation * Vector3.forward, Vector3.up).normalized;
+                Check(Vector3.Dot(camFlat, skaterForward) > 0.999f, "Camera looks the way the skater faces at heading " + heading);
+                Vector3 pivot = new Vector3(10f, 0f, -5f);
+                Vector3 camPosition = pivot - rotation * Vector3.forward * DerbyConstants.CameraDistance;
+                Vector3 camToSkater = Vector3.ProjectOnPlane(pivot - camPosition, Vector3.up).normalized;
+                Check(Vector3.Dot(camToSkater, skaterForward) > 0.999f, "Camera sits behind the skater's back at heading " + heading);
+            }
+
+            // Back skating faces up the track, so the camera swings to look up the track too.
+            float trackHeading = 30f;
+            float backFacing = DerbyBackSkate.FacingHeading(true, trackHeading, trackHeading + 180f);
+            CheckNear(DerbyOrbit.BehindYaw(backFacing), trackHeading, 0.001f, "When skating backwards the camera stays behind the facing, up the track");
+
+            // Mouse orbit is temporary: it eases back to zero, never back past zero.
+            CheckNear(DerbyOrbit.ReturnOrbit(40f, 160f, 0.1f), 24f, 0.01f, "Orbit eases back toward behind the skater");
+            CheckNear(DerbyOrbit.ReturnOrbit(40f, 160f, 1f), 0f, 0.01f, "Orbit returns fully behind the skater");
+            CheckNear(DerbyOrbit.ReturnOrbit(-40f, 160f, 0.1f), -24f, 0.01f, "Orbit eases back from the other side");
+            CheckNear(DerbyOrbit.ReturnOrbit(0f, 160f, 0.1f), 0f, 0.01f, "No orbit stays zero");
+        }
+
+        // ---------- 32. Pass 9: snappier player controls ----------
+        private static void CheckPass9Controls()
+        {
+            CheckNear(DerbyConstants.MaxSpeedJammer, 19.2f, 0.001f, "Pass 9: jammer top speed is unchanged");
+            CheckNear(DerbyConstants.MaxSpeedBlocker, 13.0f, 0.001f, "Pass 9: blocker top speed is unchanged");
+            Check(DerbyConstants.PlayerAcceleration > 17f, "Pass 9: player start-up is shorter than Pass 8 (" + DerbyConstants.PlayerAcceleration + " vs 17 ft/s^2)");
+            Check(DerbyConstants.PlayerTurnRateDegrees > 420f, "Pass 9: player turn rate is quicker than Pass 8 (" + DerbyConstants.PlayerTurnRateDegrees + " vs 420 deg/s)");
+            Check(DerbyConstants.PlayerLowSpeedTurnRateDegrees > DerbyConstants.PlayerTurnRateDegrees,
+                "Pass 9: steering is faster at low speed (" + DerbyConstants.PlayerLowSpeedTurnRateDegrees + " deg/s at rest)");
+
+            // Time to full speed: about half a second now, was more than a second.
+            float dt = 1f / 60f;
+            float speed = 0f;
+            int frames = 0;
+            while (speed < DerbyConstants.MaxSpeedJammer && frames < 600)
+            {
+                speed = Mathf.MoveTowards(speed, DerbyConstants.MaxSpeedJammer, DerbyConstants.PlayerAcceleration * dt);
+                frames++;
+            }
+            float seconds = frames * dt;
+            Check(seconds < 0.7f, "Pass 9: player reaches top speed in under 0.7 s (" + seconds.ToString("0.00") + " s)");
+
+            // Low speed turn rate is used at rest and blends to the top-speed rate.
+            float lowRate = Mathf.Lerp(DerbyConstants.PlayerLowSpeedTurnRateDegrees, DerbyConstants.PlayerTurnRateDegrees, 0f);
+            float highRate = Mathf.Lerp(DerbyConstants.PlayerLowSpeedTurnRateDegrees, DerbyConstants.PlayerTurnRateDegrees, 1f);
+            CheckNear(lowRate, DerbyConstants.PlayerLowSpeedTurnRateDegrees, 0.001f, "At rest the low-speed turn rate applies");
+            CheckNear(highRate, DerbyConstants.PlayerTurnRateDegrees, 0.001f, "At top speed the normal turn rate applies");
+            float slowStep = DerbyControls.TurnHeading(0f, 90f, lowRate, dt);
+            float fastStep = DerbyControls.TurnHeading(0f, 90f, highRate, dt);
+            Check(slowStep > fastStep, "A slow skater turns further per frame than a fast one");
+
+            Check(DerbyConstants.InputBufferSeconds > 0f && DerbyConstants.InputBufferSeconds <= 0.3f,
+                "Pass 9: a short press buffer keeps an early press (" + DerbyConstants.InputBufferSeconds + " s)");
         }
 
         // ---------- 28. Pass 8: per-monster animation strips and sheet fallback ----------

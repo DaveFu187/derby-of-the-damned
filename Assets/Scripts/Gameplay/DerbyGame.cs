@@ -110,6 +110,12 @@ namespace DerbyOfTheDamned
 
         // Pass 6: camera orbit and dirty move feedback.
         private float _orbitYaw;
+        // Pass 9: camera follows the controlled skater's facing; mouse orbit eases back.
+        private float _followYaw;
+        private float _orbitIdleTimer;
+        private float _dashBuffer;
+        private readonly float[] _scoreFlash = new float[2];
+        private readonly int[] _lastPassPoints = new int[2];
         private DerbyHud _hud;
         private bool _pointerOverHud;
         private DirtyMove _dirtyLastMove = DirtyMove.None;
@@ -243,6 +249,12 @@ namespace DerbyOfTheDamned
             return _referee != null && DerbyFouls.RefSees(targetPosition, _referee.Position, _referee.Forward);
         }
 
+        // ---------- Pass 9 read-only state ----------
+        public DerbyDifficulty Difficulty { get; private set; }
+        public string DifficultyName { get { return Difficulty == DerbyDifficulty.Easy ? "EASY" : "NORMAL"; } }
+        public float ScoreFlash(TeamId team) { return _scoreFlash[(int)team]; }
+        public int LastPassPoints(TeamId team) { return _lastPassPoints[(int)team]; }
+
         // ---------- Pass 6 read-only state (HUD reads these) ----------
         public float OrbitYaw { get { return _orbitYaw; } }
         public bool SprintGliding { get { return _sprint.IsGliding; } }
@@ -312,6 +324,7 @@ namespace DerbyOfTheDamned
             _plays = new TeamPlayState[2];
             _plays[0] = new TeamPlayState();
             _plays[1] = new TeamPlayState();
+            Difficulty = DerbyConstants.DefaultDifficulty;
 
             EnsureCameraAndLight();
             BuildWorld();
@@ -573,6 +586,13 @@ namespace DerbyOfTheDamned
             _slimePatches.Clear();
             _dirtyLastMove = DirtyMove.None;
             _dirtyFeedbackTimer = 0f;
+            _orbitYaw = 0f;
+            _orbitIdleTimer = 0f;
+            _dashBuffer = 0f;
+            _scoreFlash[0] = 0f;
+            _scoreFlash[1] = 0f;
+            _lastPassPoints[0] = 0;
+            _lastPassPoints[1] = 0;
 
             for (int t = 0; t < 2; t++)
             {
@@ -601,6 +621,7 @@ namespace DerbyOfTheDamned
             UpdatePack();
             ResetJammerTrackers();
             UpdateSelectionVisual();
+            _followYaw = ControlledSkater != null ? ControlledSkater.HeadingDeg : 0f;
 
             Debug.Log("Derby of the Damned: new jam ready.");
         }
@@ -700,12 +721,15 @@ namespace DerbyOfTheDamned
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt <= 0f) return;
 
-            HandleCameraOrbit();
+            HandleCameraOrbit(dt);
             _pointerOverHud = _hud != null && _hud.PointerOverHud(Input.mousePosition);
             UpdateBannerTimer(dt);
             _noLeadWarnTimer = Mathf.Max(0f, _noLeadWarnTimer - dt);
             _manualSwitchGrace = Mathf.Max(0f, _manualSwitchGrace - dt);
             _dirtyFeedbackTimer = Mathf.Max(0f, _dirtyFeedbackTimer - dt);
+            _dashBuffer = Mathf.Max(0f, _dashBuffer - dt);
+            _scoreFlash[0] = Mathf.Max(0f, _scoreFlash[0] - dt);
+            _scoreFlash[1] = Mathf.Max(0f, _scoreFlash[1] - dt);
 
             if (_state == JamState.RoundOver)
             {
@@ -800,18 +824,32 @@ namespace DerbyOfTheDamned
 
         private void LateUpdate()
         {
-            UpdateCameraPose();
+            UpdateCameraPose(Mathf.Min(Time.deltaTime, 0.05f));
             FitCamera();
             UpdatePlayLines();
             UpdateScreenShake();
         }
 
-        // ---------- Pass 6: camera orbit (mouse / right stick) ----------
-        private void HandleCameraOrbit()
+        // ---------- Pass 6: camera orbit (mouse / right stick). Pass 9: eases back behind the skater. ----------
+        private void HandleCameraOrbit(float dt)
         {
             float lookX = ReadAxisSafe("Mouse X") + ReadAxisSafe("Look X");
+            bool looking = Mathf.Abs(lookX) > DerbyConstants.CameraOrbitDeadZone;
             _orbitYaw = DerbyOrbit.ApplyLookYaw(
                 _orbitYaw, lookX, DerbyConstants.CameraOrbitSensitivity, DerbyConstants.CameraOrbitDeadZone);
+            if (looking)
+            {
+                // Mouse look is a temporary orbit: hold it while the player looks, then return.
+                _orbitIdleTimer = DerbyConstants.CameraOrbitReturnDelay;
+            }
+            else if (_orbitIdleTimer > 0f)
+            {
+                _orbitIdleTimer = Mathf.Max(0f, _orbitIdleTimer - dt);
+            }
+            else
+            {
+                _orbitYaw = DerbyOrbit.ReturnOrbit(_orbitYaw, DerbyConstants.CameraOrbitReturnRateDegrees, dt);
+            }
             bool reset = DerbyOrbit.IsResetPressed(Input.GetKeyDown(KeyCode.Home));
             if (reset) _orbitYaw = 0f;
         }
@@ -849,13 +887,22 @@ namespace DerbyOfTheDamned
             }
         }
 
-        private void UpdateCameraPose()
+        private void UpdateCameraPose(float dt)
         {
             if (_camera == null) return;
-            Quaternion rotation = DerbyOrbit.Rotation(
-                DerbyConstants.CameraPitchDegrees, DerbyConstants.CameraYawDegrees, _orbitYaw);
-            Vector3 pivot = Vector3.zero;
             Skater controlled = ControlledSkater;
+            if (controlled != null && controlled.IsOnRink)
+            {
+                // Pass 9: anchor the camera behind the skater's back and swing with her facing.
+                _followYaw = DerbyOrbit.FollowYaw(
+                    _followYaw,
+                    DerbyOrbit.BehindYaw(controlled.HeadingDeg),
+                    DerbyConstants.CameraFollowRateDegrees,
+                    dt);
+            }
+            Quaternion rotation = DerbyOrbit.Rotation(
+                DerbyConstants.CameraPitchDegrees, _followYaw, _orbitYaw);
+            Vector3 pivot = Vector3.zero;
             if (controlled != null && controlled.IsOnRink) pivot = controlled.GroundPosition;
             _cameraBasePosition = pivot - rotation * Vector3.forward * DerbyConstants.CameraDistance;
             _camera.transform.rotation = rotation;
@@ -895,7 +942,17 @@ namespace DerbyOfTheDamned
             input.MoveDirection = DerbyControls.CameraRelativeDirection(_camera.transform.rotation, horizontal, vertical);
             input.Throttle = vertical;
             input.Steer = horizontal;
-            input.DashPressed = Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
+            // Pass 9: keys are read every frame. A 0.15 second grace buffer keeps an early
+            // dash press and fires it on the first frame the dash is ready, so no press is eaten.
+            if (Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift))
+            {
+                _dashBuffer = DerbyConstants.InputBufferSeconds;
+            }
+            if (_dashBuffer > 0f && (ControlledSkater == null || ControlledSkater.DashCooldown <= 0f))
+            {
+                input.DashPressed = true;
+                _dashBuffer = 0f;
+            }
             // Pass 7: left click or Space or pad A blocks.
             input.BlockPressed = ActionDown(GameAction.Block);
             input.AllowReverse = false;
@@ -1098,6 +1155,10 @@ namespace DerbyOfTheDamned
             blocker.StartBlockCooldown();
             blocker.StartActionAnim(DerbyMove.Block, DerbyAnim.BlockAnimSeconds);
 
+            // Pass 9: AI blockers on Easy reach for the hit and sometimes miss. Player blocks always land.
+            bool aiBlock = blocker != ControlledSkater;
+            if (aiBlock && Random.value > DerbyAI.BlockChance(Difficulty)) return;
+
             TeamId opposing = Other(blocker.Team);
             Skater best = null;
             float bestDistanceSq = DerbyConstants.BlockRange * DerbyConstants.BlockRange;
@@ -1126,14 +1187,30 @@ namespace DerbyOfTheDamned
             pushDirection.Normalize();
 
             bool targetIsJammer = best.Role == SkaterRole.Jammer;
+
+            // Pass 9: block contact cooldown. After a hard block the jammer is briefly safe from
+            // another hard block, so two clumps cannot lock together forever.
+            if (targetIsJammer && best.HasBlockGrace)
+            {
+                best.AddImpulse(pushDirection * (DerbyConstants.BlockImpulseJammer * 0.2f));
+                blocker.AddImpulse(-pushDirection * 0.5f);
+                return;
+            }
+
             // Blitz pace: fast and boosted (whip, sprint, dash) hits launch the victim harder.
             float baseImpulse = targetIsJammer ? DerbyConstants.BlockImpulseJammer : DerbyConstants.BlockImpulseOther;
             float impulse = DerbyImpact.LaunchImpulse(baseImpulse, blocker.Speed, blocker.IsBoosted, targetIsJammer);
+            if (aiBlock) impulse *= DerbyAI.BlockPowerScale(Difficulty);
 
             best.ReceiveBlock(
                 pushDirection * impulse,
                 DerbyContact.SlowFactor(targetIsJammer));
             blocker.AddImpulse(-pushDirection * 1.0f);
+            if (targetIsJammer)
+            {
+                best.StartBlockGrace();
+                blocker.StartBlockContactCooldown();
+            }
         }
 
         private void ResolveCollisions()
@@ -1173,6 +1250,29 @@ namespace DerbyOfTheDamned
                                 float penetration = minDistance - distance;
                                 a.ShiftOnTrack(-normal * (penetration * 0.5f));
                                 b.ShiftOnTrack(normal * (penetration * 0.5f));
+
+                                // Pass 9: a jammer moving clearly faster drives past the blocker with her
+                                // body. The blocker slides off her line to the side; the jammer keeps pace.
+                                if (a.Role != b.Role && (a.Role == SkaterRole.Jammer || b.Role == SkaterRole.Jammer))
+                                {
+                                    Skater jammer = a.Role == SkaterRole.Jammer ? a : b;
+                                    Skater blocker = jammer == a ? b : a;
+                                    Vector3 jammerToBlocker = blocker.GroundPosition - jammer.GroundPosition;
+                                    jammerToBlocker.y = 0f;
+                                    bool inFront = jammerToBlocker.sqrMagnitude < 0.0001f ||
+                                        Vector3.Dot(jammer.Forward, jammerToBlocker.normalized) > 0.1f;
+                                    if (inFront && DerbyFlow.JammerPushesPast(jammer.Speed, blocker.Speed))
+                                    {
+                                        float side = blocker.Lateral >= jammer.Lateral ? 1f : -1f;
+                                        Vector3 lateralDir = _track.PositionAt(blocker.TrackS, side) - _track.PositionAt(blocker.TrackS, 0f);
+                                        lateralDir.y = 0f;
+                                        if (lateralDir.sqrMagnitude > 0.0001f) lateralDir.Normalize();
+                                        float drive = penetration * 0.35f + (iteration == 0 ? 0.18f : 0f);
+                                        blocker.ShiftOnTrack(lateralDir * drive);
+                                        blocker.AddImpulse(lateralDir * 2.2f);
+                                        if (iteration == 0) jammer.ScaleSpeed(0.97f);
+                                    }
+                                }
 
                                 if (iteration == 0)
                                 {
@@ -1255,6 +1355,8 @@ namespace DerbyOfTheDamned
                                 tracker.TripPassCount++;
                                 _score[t]++;
                                 pointsThisFrame[t]++;
+                                _scoreFlash[t] = 0.7f;
+                                _lastPassPoints[t] = pointsThisFrame[t];
 
                                 if (AllTrue(tracker.PassedThisTrip, 4))
                                 {
@@ -1285,7 +1387,7 @@ namespace DerbyOfTheDamned
                 if (pointsThisFrame[t] > 0)
                 {
                     AddBanner(
-                        "POINT +" + pointsThisFrame[t] + " - " + DerbyConstants.TeamName((TeamId)t).ToUpper(),
+                        DerbyScoring.PassBanner(pointsThisFrame[t], DerbyConstants.TeamName((TeamId)t)),
                         DerbyConstants.TeamColor((TeamId)t));
                 }
             }
@@ -1845,7 +1947,10 @@ namespace DerbyOfTheDamned
             int rinkRow = rinkSkater.ArtRow;
             bool rinkInjured = rinkSkater.IsInjured;
             bool benchInjured = benchSkater.IsInjured;
-            rinkSkater.SetCharacter(benchSkater.DisplayName, benchSkater.Species, benchSkater.ArtRow);
+            // Pass 9: the incoming skater wears the slot's monster art, so a team never shows
+            // two of the same monster on the rink (a sub could put a second Vlad on the track).
+            int incomingRow = DerbyArt.SubIncomingRow(rinkRow);
+            rinkSkater.SetCharacter(benchSkater.DisplayName, benchSkater.Species, incomingRow);
             rinkSkater.SetInjured(benchInjured);
             benchSkater.SetCharacter(rinkName, rinkSpecies, rinkRow);
             benchSkater.SetInjured(rinkInjured);

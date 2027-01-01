@@ -41,6 +41,9 @@ namespace DerbyOfTheDamned
         private float _flashDuration;
         private float _dashCooldown;
         private float _blockCooldown;
+        private float _blockGraceTimer;
+        private float _turnTurboCooldown;
+        private bool _wasInTurn;
         private float _wallStunTimer;
         private float _wallHitCooldown;
         private float _knockdownTimer;
@@ -84,6 +87,8 @@ namespace DerbyOfTheDamned
         public float HeadingDeg { get { return _headingDeg; } }
         public float DashCooldown { get { return _dashCooldown; } }
         public float BlockCooldown { get { return _blockCooldown; } }
+        public bool HasBlockGrace { get { return _blockGraceTimer > 0f; } }
+        public float TurnTurboCooldown { get { return _turnTurboCooldown; } }
         public float BaseMaxSpeed
         {
             get
@@ -414,6 +419,9 @@ namespace DerbyOfTheDamned
                 _heldTimer = 0f;
                 _actionAnimTimer = 0f;
                 _waterfallAnimTimer = 0f;
+                _blockGraceTimer = 0f;
+                _turnTurboCooldown = 0f;
+                _wasInTurn = false;
                 _animMove = DerbyMove.None;
                 _animClock = 0f;
                 _animFrame = -1;
@@ -458,6 +466,9 @@ namespace DerbyOfTheDamned
             _heldTimer = 0f;
             _backSkating = false;
             _softEdgeCooldown = 0f;
+            _blockGraceTimer = 0f;
+            _turnTurboCooldown = 0f;
+            _wasInTurn = false;
             _injured = false;
             _outOfBounds = false;
             _outExitS = 0f;
@@ -486,6 +497,9 @@ namespace DerbyOfTheDamned
             }
             _dashCooldown = 0f;
             _blockCooldown = 0f;
+            _blockGraceTimer = 0f;
+            _turnTurboCooldown = 0f;
+            _wasInTurn = false;
             _wallStunTimer = 0f;
             _wallHitCooldown = 0f;
             _knockdownTimer = 0f;
@@ -520,6 +534,8 @@ namespace DerbyOfTheDamned
         {
             _dashCooldown = Mathf.Max(0f, _dashCooldown - dt);
             _blockCooldown = Mathf.Max(0f, _blockCooldown - dt);
+            _blockGraceTimer = Mathf.Max(0f, _blockGraceTimer - dt);
+            _turnTurboCooldown = Mathf.Max(0f, _turnTurboCooldown - dt);
             _flashTimer = Mathf.Max(0f, _flashTimer - dt);
             _wallHitCooldown = Mathf.Max(0f, _wallHitCooldown - dt);
             _elbowCooldown = Mathf.Max(0f, _elbowCooldown - dt);
@@ -612,6 +628,24 @@ namespace DerbyOfTheDamned
             {
                 _trail.emitting = _laneBurstTimer > 0f || (_speedBoostTimer > 0f && _speedBoostMultiplier >= 1.35f);
             }
+
+            UpdateTurnTurbo();
+        }
+
+        /// <summary>Pass 9: a jammer at pace leaving a turn earns a short turbo off the turn.</summary>
+        private void UpdateTurnTurbo()
+        {
+            bool inTurn = _track.IsInTurn(_unwrappedS);
+            if (_wasInTurn && !inTurn && _turnTurboCooldown <= 0f && Role == SkaterRole.Jammer &&
+                DerbyFlow.TurnTurboEarned(Speed) && !_outOfBounds)
+            {
+                _turnTurboCooldown = DerbyConstants.TurnTurboCooldown;
+                float cap = BaseMaxSpeed * DerbyConstants.TurnTurboMultiplier;
+                Speed = Mathf.Min(cap, Mathf.Max(Speed, 0f) + DerbyConstants.TurnTurboKick);
+                ApplySpeedBoost(DerbyConstants.TurnTurboMultiplier, DerbyConstants.TurnTurboSeconds);
+                Flash(DerbyConstants.TurnTurboSeconds);
+            }
+            _wasInTurn = inTurn;
         }
 
         /// <summary>Elbow hit: stumble and slow down for a moment.</summary>
@@ -670,11 +704,17 @@ namespace DerbyOfTheDamned
                     // Back skate: keep facing up the track while moving back.
                     desiredHeading = _track.TangentHeadingAt(_trackS);
                 }
-                // Smooth turn toward the key direction instead of snapping the heading.
+                // Pass 9: faster steering at low speed and a quicker turn overall, so direction
+                // changes feel snappy without raising the top speed.
+                float speedRatio = Mathf.Clamp01(Mathf.Abs(Speed) / Mathf.Max(0.01f, BaseMaxSpeed));
+                float turnRate = Mathf.Lerp(
+                    DerbyConstants.PlayerLowSpeedTurnRateDegrees,
+                    DerbyConstants.PlayerTurnRateDegrees,
+                    speedRatio);
                 _headingDeg = DerbyControls.TurnHeading(
                     _headingDeg,
                     desiredHeading,
-                    DerbyConstants.PlayerTurnRateDegrees,
+                    turnRate,
                     dt);
                 Speed = Mathf.MoveTowards(Speed, steerMax, DerbyConstants.PlayerAcceleration * dt);
             }
@@ -786,6 +826,13 @@ namespace DerbyOfTheDamned
             if (Speed < -DerbyConstants.WaterfallBackSpeed)
             {
                 Speed = -DerbyConstants.WaterfallBackSpeed;
+            }
+
+            // Pass 9: minimum cruising pace. A blocker never parks: when the pack moves she
+            // keeps at least the cruise speed, and when she angles in she still keeps moving.
+            if (input.CruiseSpeed > 0f && Speed >= 0f && Speed < input.CruiseSpeed)
+            {
+                Speed = Mathf.MoveTowards(Speed, input.CruiseSpeed, DerbyConstants.Acceleration * dt);
             }
 
             // Steering needs some motion, but stays usable at low speed.
@@ -1161,6 +1208,18 @@ namespace DerbyOfTheDamned
         public void StartBlockCooldown()
         {
             _blockCooldown = DerbyConstants.BlockCooldown;
+        }
+
+        /// <summary>Pass 9: a hard block locks the blocker out for longer so clumps cannot stick.</summary>
+        public void StartBlockContactCooldown()
+        {
+            _blockCooldown = Mathf.Max(_blockCooldown, DerbyConstants.BlockContactCooldown);
+        }
+
+        /// <summary>Pass 9: after a hard block the jammer is briefly safe from another hard block.</summary>
+        public void StartBlockGrace()
+        {
+            _blockGraceTimer = Mathf.Max(_blockGraceTimer, DerbyConstants.BlockGraceSeconds);
         }
 
         public void ScaleSpeed(float factor)

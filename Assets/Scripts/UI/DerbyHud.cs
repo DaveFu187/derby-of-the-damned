@@ -66,11 +66,11 @@ namespace DerbyOfTheDamned
 
         private static readonly string[] TutorialBodies =
         {
-            "Skate around the oval counter-clockwise.\n\nThe pack starts just past the white pivot line. Your jammer starts 30 ft behind at the gold jammer line.\n\nStay inside the lane lines. Pushing into the edge stops you at the line.",
-            "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - protect the jammer and hold the pack.\n\nYou control the purple Ghastly Monsters. Press Tab to switch skater.",
-            "The first time your jammer passes the whole pack, it scores nothing.\n\nAfter that, each opposing blocker you pass scores 1 point.\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
+            "Skate around the oval counter-clockwise. The pack starts just past the white pivot line, and the pack keeps skating.\n\nYour jammer starts 30 ft behind at the gold jammer line. A jam lasts 2 minutes.\n\nThe jammer must fight through the pack. Blocking is legal to the front and sides only: no blocking to the back, no tripping, and stay in bounds.",
+            "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - hold the pack. They never park: they cruise in the pack and only slow or angle in to block when the enemy jammer is close.\n\nGet past: weave through a gap, push through when you are faster, dash with Shift, and take the turbo off a turn.\n\nYou control the purple Ghastly Monsters. Tab switches skater. AI plays on Easy by default.",
+            "The first time your jammer passes the whole pack, it scores nothing. That earns Lead.\n\nAfter that, each opposing blocker you pass scores 1 point. The score flashes +1 and the banner shows PASSED!\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
             "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
-"W A S D / Arrows - steer on screen. Two keys give diagonals.\nHold S - skate backwards.   Left Shift - juke dash.\nTap Space - pump for push and momentum. Full bar = sprint. Stop tapping to glide.\nMOUSE: Left click block. Right click elbow. Middle click power.\nMouse 4 trip.   Mouse 5 whip.   Keys still work: Space / E / Q / X / 2.\nPAD: left stick steer, right stick camera. A block, B elbow, Y trip, LB power, RB whip.\nB - sub.   1 / 2 / 3 - Wall / Whip / Waterfall.   Tab - switch skater.\nC - call off (Lead only).   Mouse or right stick - orbit camera. Home - reset.\nEnter / R - restart after the jam.",
+"W A S D / Arrows - steer on screen. Two keys give diagonals.\nHold S - skate backwards.   Left Shift - juke dash.\nTap Space - pump for push and momentum. Full bar = sprint. Stop tapping to glide.\nThe camera stays behind your skater and swings with your facing, even when you skate backwards.\nMouse or right stick orbits for a moment, then eases back behind you. Home - reset.\nMOUSE: Left click block. Right click elbow. Middle click power.\nMouse 4 trip.   Mouse 5 whip.   Keys still work: Space / E / Q / X / 2.\nPAD: left stick steer, right stick camera. A block, B elbow, Y trip, LB power, RB whip.\nB - sub.   1 / 2 / 3 - Wall / Whip / Waterfall.   Tab - switch skater.   C - call off (Lead).\nEnter / R - restart after the jam.",
             "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward for a 1 second burst.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
         };
 
@@ -461,11 +461,25 @@ namespace DerbyOfTheDamned
             DrawRect(new Rect(x, y, panelWidth * 0.5f - 2f, 5f), ghastly);
             DrawRect(new Rect(x + panelWidth * 0.5f + 2f, y, panelWidth * 0.5f - 2f, 5f), cryptids);
 
+            // Pass 9: the score flashes gold and a +N pops up when the jammer passes a blocker.
+            float ghastlyFlash = Mathf.Clamp01(_game.ScoreFlash(TeamId.Ghastly) / 0.7f);
+            float cryptidsFlash = Mathf.Clamp01(_game.ScoreFlash(TeamId.Cryptids) / 0.7f);
+            Color ghastlyScore = Color.Lerp(TextMain, ReadyColor, ghastlyFlash);
+            Color cryptidsScore = Color.Lerp(TextMain, ReadyColor, cryptidsFlash);
+
             DrawLabel(new Rect(x + 24f, y + 12f, 280f, 30f), "GHASTLY MONSTERS", _teamNameLeft, ghastly);
-            DrawLabel(new Rect(x + 24f, y + 38f, 200f, 72f), _game.ScoreGhastly.ToString(), _scoreLeft, TextMain);
+            DrawLabel(new Rect(x + 24f, y + 38f, 200f, 72f), _game.ScoreGhastly.ToString(), _scoreLeft, ghastlyScore);
+            if (ghastlyFlash > 0f)
+            {
+                DrawLabel(new Rect(x + 150f, y + 58f, 100f, 40f), "+" + _game.LastPassPoints(TeamId.Ghastly), _playValue, ReadyColor);
+            }
 
             DrawLabel(new Rect(x + panelWidth - 304f, y + 12f, 280f, 30f), "THE CRYPTIDS", _teamNameRight, cryptids);
-            DrawLabel(new Rect(x + panelWidth - 224f, y + 38f, 200f, 72f), _game.ScoreCryptids.ToString(), _scoreRight, TextMain);
+            DrawLabel(new Rect(x + panelWidth - 224f, y + 38f, 200f, 72f), _game.ScoreCryptids.ToString(), _scoreRight, cryptidsScore);
+            if (cryptidsFlash > 0f)
+            {
+                DrawLabel(new Rect(x + panelWidth - 280f, y + 58f, 60f, 40f), "+" + _game.LastPassPoints(TeamId.Cryptids), _playValue, ReadyColor);
+            }
 
             // Clock in the middle.
             DrawRect(new Rect(x + panelWidth * 0.5f - 86f, y + 12f, 1f, panelHeight - 24f), new Color(1f, 1f, 1f, 0.14f));
@@ -587,7 +601,7 @@ namespace DerbyOfTheDamned
                 opponentColor = TextDim;
             }
 
-            DrawLabel(new Rect(x + 16f, y + 80f, panelWidth - 32f, 22f), "CRYPTIDS PLAY", _small, TextDim);
+            DrawLabel(new Rect(x + 16f, y + 80f, panelWidth - 32f, 22f), "CRYPTIDS PLAY  -  AI " + _game.DifficultyName, _small, TextDim);
             DrawLabel(new Rect(x + 16f, y + 102f, panelWidth - 32f, 28f), opponentText, _label, opponentColor);
         }
 

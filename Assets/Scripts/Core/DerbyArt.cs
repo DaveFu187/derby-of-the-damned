@@ -86,6 +86,16 @@ namespace DerbyOfTheDamned
             return RowFor(team, DerbyConstants.BenchSlot);
         }
 
+        /// <summary>
+        /// Pass 9: art row for a substitute who comes in for a rink slot. The incoming skater
+        /// wears the outgoing slot's monster art, so a team never shows two of the same monster
+        /// on the rink (the old bench row duplicated the pivot, so Vlad could appear twice).
+        /// </summary>
+        public static int SubIncomingRow(int outgoingRow)
+        {
+            return Mathf.Clamp(outgoingRow, 0, DerbyConstants.RosterRows - 1);
+        }
+
         public static Sprite GetSprite(int row, int directionIndex)
         {
             EnsureLoaded();

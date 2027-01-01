@@ -555,3 +555,59 @@ active or cooling down.
 - `DerbySliceChecks.CheckAnimationStrips`: 80 strip loads, JSON/frame checks,
   point filter, sheet pixel scale, missing-strip null fallbacks, sheet slice
   fallback, frame timing. Total 1992 passed, 0 failed.
+
+## Pass 9 update (real jam flow, controls, camera, roster fix)
+
+- Research (WFTDA rules, January 1, 2025, rules.wftda.com): 2 minute jam, at
+  least 30 s between jams; jammer scores 1 point per opposing blocker lapped,
+  points start on the second pass (first pass earns Lead); pack is the largest
+  group of in-bounds upright blockers from both teams within 10 ft, moving
+  counter-clockwise, engagement zone 20 ft each side; legal block to the front
+  and sides only, no back block, no tripping, no blocking out of bounds, down,
+  stopped or clockwise; slowing is legal but holding a stopped position that
+  impedes an opponent is a penalty (2025 change); 30 s penalties, foul out at 7.
+  Our Pass 8 blockers parked, blocks glued the jammer with a 0.60 slow and
+  0.65 s cooldown, a faster jammer could not push through, and there was no
+  easy difficulty.
+- `DerbyTypes.cs`: `DerbyDifficulty` (Easy, Normal; `DefaultDifficulty` Easy),
+  `SkaterInput.CruiseSpeed`. Constants: `BlockerCruiseSpeed` 9.0,
+  `BlockerEngageMinSpeed` 5.5, `BlockerEngageRangeEasy` 8.5,
+  `BlockerEngageRangeNormal` 13.0, `JammerPushThroughMargin` 2.5,
+  `TurnTurboMinSpeed` 13.0, `TurnTurboKick` 3.2, `TurnTurboMultiplier` 1.12,
+  `TurnTurboSeconds` 0.5, `TurnTurboCooldown` 3.5, `BlockContactCooldown` 1.1,
+  `BlockGraceSeconds` 0.8, `BlockSlowJammer` 0.70 (was 0.60),
+  `BlockImpulseJammer` 8.4 (was 9.7), `BlockSlowOther` 0.82, AI block chance,
+  power and range scales for Easy/Normal, `PlayerAcceleration` 34 (was 17),
+  `PlayerTurnRateDegrees` 560 (was 420), `PlayerLowSpeedTurnRateDegrees` 760,
+  `InputBufferSeconds` 0.15, `CameraFollowRateDegrees` 200,
+  `CameraOrbitReturnDelay` 0.35, `CameraOrbitReturnRateDegrees` 160. Top speeds
+  are unchanged (jammer 19.2, blocker 13.0).
+- New pure helpers: `DerbyAI.EngageRange/BlockChance/BlockPowerScale/
+  BlockRangeScale`, `DerbyFlow.JammerPushesPast/TurnTurboEarned/
+  BlockerCruiseSpeed/CanHardBlock`, `DerbyScoring.PassBanner`,
+  `DerbyOrbit.FollowYaw/ReturnOrbit/BehindYaw`, `DerbyTrack.IsInTurn`,
+  `DerbyArt.SubIncomingRow`.
+- `Skater.cs`: `_blockGraceTimer` (HasBlockGrace, StartBlockGrace),
+  `StartBlockContactCooldown`, `_turnTurboCooldown`, `UpdateTurnTurbo` at the
+  end of Tick (jammer leaving a turn at speed), `TickSteer` minimum cruise pace
+  from `input.CruiseSpeed`, `TickDirect` speed-blended turn rate.
+- `SkaterAI.cs`: ThinkBlocker rewritten (cruise in formation lane when jammer is
+  far or out of pack, angle in only when jammer is within engage range, always
+  sets `CruiseSpeed`); 7 jammer lanes; easy AI jammer does not dash; AI block
+  range scales with difficulty.
+- `DerbyGame.cs`: `Difficulty` (default Easy), `DifficultyName`, `ScoreFlash`,
+  `LastPassPoints`; `TryBlock` AI chance roll, AI power scale, jammer grace
+  light bump, `StartBlockContactCooldown`; `ResolveCollisions` jammer
+  push-through slide; `UpdateJammerPasses` sets score flash and uses
+  `DerbyScoring.PassBanner`; `CompleteSub` keeps the slot's monster art via
+  `DerbyArt.SubIncomingRow` (fixes two Vlad sprites after subs); camera follow
+  yaw in `UpdateCameraPose`, orbit delay/return in `HandleCameraOrbit`; dash
+  grace buffer in `ReadPlayerInput`; `ResetRound` resets all new state.
+- `DerbyHud.cs`: score flashes gold with `+N`, `PASSED!` banner comes from the
+  game, Cryptids play panel shows `AI EASY`/`AI NORMAL`; tutorial bodies updated
+  for the moving pack, legal blocks, ways past, Easy AI, score tick and camera.
+- `DerbySliceChecks.cs`: new `CheckPass9Flow`, `CheckNoDuplicateMonstersOnTeam`
+  (spawn rows, names, species unique per team; all 10 rows used once; three
+  rounds of subs into every slot keep rows and names unique),
+  `CheckCameraFollowsFacing`, `CheckPass9Controls`; `CheckMovementFeel` updated
+  for the new control numbers. Total 2745 passed, 0 failed.

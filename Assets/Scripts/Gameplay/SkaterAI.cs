@@ -11,8 +11,9 @@ namespace DerbyOfTheDamned
     /// </summary>
     public static class SkaterAI
     {
-        // Lanes across the 14 ft skating lane (lateral: negative = inside, positive = outside).
-        private static readonly float[] JammerLanes = { -6.0f, -3.0f, 0f, 3.0f, 6.0f };
+        // Lanes across the 20 ft skating lane (lateral: negative = inside, positive = outside).
+        // Pass 9: more lanes so the jammer can pick the gap between two blockers.
+        private static readonly float[] JammerLanes = { -6.2f, -4.2f, -2.1f, 0f, 2.1f, 4.2f, 6.2f };
         private static readonly float[] WallLaneOffsets = { -4.6f, -1.6f, 1.6f, 4.6f };
         private static readonly float[] DefenseLanes = { -6.0f, -3.4f, -1.0f, 1.2f };
 
@@ -153,7 +154,8 @@ namespace DerbyOfTheDamned
                 }
             }
 
-            if (skater.DashCooldown <= 0f && !skater.IsBoosted)
+            // Pass 9: on Easy the AI jammer does not dash, so the player's blockers can stop her.
+            if (game.Difficulty != DerbyDifficulty.Easy && skater.DashCooldown <= 0f && !skater.IsBoosted)
             {
                 if ((blockerClose && skater.Speed > 6.5f) ||
                     (!blockerClose && skater.Speed > 13f && game.IsInPack(skater)))
@@ -177,6 +179,7 @@ namespace DerbyOfTheDamned
         private static SkaterInput ThinkBlocker(DerbyGame game, DerbyTrack track, Skater skater)
         {
             TeamId opposingTeam = Other(skater.Team);
+            DerbyDifficulty difficulty = game.Difficulty;
             Skater opposingJammer = game.GetJammer(opposingTeam);
             if (opposingJammer != null && (!opposingJammer.IsOnRink || opposingJammer.OutOfBounds)) opposingJammer = null;
             SkaterInput input;
@@ -184,39 +187,44 @@ namespace DerbyOfTheDamned
             bool inPack = game.IsInPack(skater);
 
             float jammerDs = opposingJammer != null ? opposingJammer.UnwrappedS - skater.UnwrappedS : 99f;
+            float lateralGap = opposingJammer != null ? Mathf.Abs(opposingJammer.Lateral - skater.Lateral) : 99f;
+            // Pass 9: a blocker only slows or angles in to block when the jammer is close.
             bool jammerNear = opposingJammer != null &&
-                DerbyAI.ShouldChaseJammer(jammerDs, Mathf.Abs(opposingJammer.Lateral - skater.Lateral));
+                jammerDs > -6f && jammerDs < DerbyAI.EngageRange(difficulty) && lateralGap < 8f;
 
             if (!inPack && !jammerNear)
             {
                 // Out of the engagement zone and the jammer is far: rejoin the pack.
                 float lane = Mathf.Clamp(WallLaneOffsets[formation], -LateralLimit, LateralLimit);
                 input = SeekTrackPoint(track, skater, game.PackCenterUnwrapped, lane, 5.5f, true);
+                input.CruiseSpeed = DerbyFlow.BlockerCruiseSpeed(false);
             }
-            else if (opposingJammer != null && (jammerNear || !inPack))
+            else if (jammerNear)
             {
-                // Pass 5: hunt the jammer. Line up a hit at speed. If he is near the inside
-                // line, come from his outside and drive him into the infield.
+                // Pass 9: angle in to block. Line up a hit at speed. If the jammer is near the
+                // inside line, come from her outside and drive her into the infield.
                 bool shoveOut = DerbyAI.ShouldShoveOut(opposingJammer.Lateral);
                 float offset = shoveOut ? 1.8f : BlockLaneOffsets[formation];
                 float lane = Mathf.Clamp(opposingJammer.Lateral + offset, -LateralLimit, LateralLimit);
                 float lead = DerbyAI.InterceptLead(opposingJammer.Speed) + BlockLeadExtra[formation] * 0.6f;
+                if (difficulty == DerbyDifficulty.Easy) lead *= 0.8f;
                 float targetS = opposingJammer.UnwrappedS + lead;
-                bool allowDash = jammerDs > 2.0f || Mathf.Abs(lane - skater.Lateral) > 2.2f;
+                targetS = Mathf.Clamp(targetS, game.PackCenterUnwrapped - 8f, game.PackCenterUnwrapped + 8f);
+                bool allowDash = difficulty != DerbyDifficulty.Easy && (jammerDs > 2.0f || Mathf.Abs(lane - skater.Lateral) > 2.2f);
                 input = SeekTrackPoint(track, skater, targetS, lane, 3.0f, allowDash);
+                // Slow down to block, but keep moving so the pack never parks.
+                input.CruiseSpeed = DerbyFlow.BlockerCruiseSpeed(true);
             }
             else
             {
-                // Jammer is far: protect the pack and hold a wall where he will arrive.
+                // Pass 9: the pack never parks. Keep skating around the oval in the formation
+                // lane. Behind the pack centre push on; ahead of it ease back to cruise pace.
                 float lane = Mathf.Clamp(DefenseLanes[formation], -LateralLimit, LateralLimit);
-                float lead = opposingJammer != null ? DerbyAI.InterceptLead(opposingJammer.Speed) : BlockLeadBase;
-                float targetS = opposingJammer != null
-                    ? opposingJammer.UnwrappedS + lead + BlockLeadExtra[formation]
-                    : skater.UnwrappedS + 4.4f;
-                float cap = game.PackCenterUnwrapped + 8f;
-                float floor = game.PackCenterUnwrapped - 8f;
-                targetS = Mathf.Clamp(targetS, floor, cap);
-                input = SeekTrackPoint(track, skater, targetS, lane, 7.0f, false);
+                float targetS = skater.UnwrappedS + 6f;
+                input = SeekTrackPoint(track, skater, targetS, lane, 99f, false);
+                float dsPack = game.PackCenterUnwrapped - skater.UnwrappedS;
+                if (dsPack < -4f) input.Throttle = 0f;
+                input.CruiseSpeed = DerbyFlow.BlockerCruiseSpeed(false);
             }
 
             AddBlockIfPossible(game, skater, ref input);
@@ -343,7 +351,7 @@ namespace DerbyOfTheDamned
             if (!game.IsInPack(skater)) return;
 
             TeamId opposingTeam = Other(skater.Team);
-            float range = DerbyConstants.BlockRange * 0.95f;
+            float range = DerbyConstants.BlockRange * 0.95f * DerbyAI.BlockRangeScale(game.Difficulty);
             for (int slot = 0; slot < 5; slot++)
             {
                 Skater opponent = game.GetSkater(opposingTeam, slot);
