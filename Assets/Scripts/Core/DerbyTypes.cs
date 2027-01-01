@@ -82,7 +82,6 @@ namespace DerbyOfTheDamned
         public bool AllowReverse;   // only the Waterfall play sets this
         public DirtyMove Dirty;     // AI asks for a dirty move (Pass 5)
         public bool PowerPressed;   // edge-triggered monster power (Pass 5)
-        public bool BackSkating;    // player holds back: face up the track, move back (Pass 6)
         public float CruiseSpeed;   // Pass 9: minimum pace the skater holds (0 = off). Blockers use this.
 
         // Direct (player) control: move along a flat world direction, camera-relative.
@@ -102,20 +101,28 @@ namespace DerbyOfTheDamned
         public const float BannerSeconds = 1.35f;
 
         // Rink: centerline oval with two straights and two half-circle ends, in feet.
-        // WFTDA flat track: 35 ft straights, inside arc radius 12.5 ft, outside arc
-        // radius 26.5 ft, so the skating lane is 14 ft wide and the centerline radius
-        // is 19.5 ft. Track footprint is 88 ft x 53 ft. A 10 ft officials lane rings it.
-        public const float TrackHalfStraight = 17.5f;   // half of the 35 ft straight
-        public const float InnerArcRadius = 12.5f;
-        // Pass 6: wider track. Two 10 ft lanes (20 ft total) around the centerline.
-        public const float OuterArcRadius = 32.5f;
-        public const float TrackRadius = (InnerArcRadius + OuterArcRadius) * 0.5f; // 22.5 ft
-        public const float TrackWidth = OuterArcRadius - InnerArcRadius;           // 20 ft
-        public const float TrackHalfWidth = TrackWidth * 0.5f;                    // 7 ft
-        public const float OfficialsLane = 10f;
-        public const float TrackEdgeMargin = 1.0f;
-        public const float JammerLineBehindPivot = 30f;
-        public const float RinkLipHeight = 2.5f;
+        // Pass 10: the whole rink is scaled up together by RinkScale. Keep every rink
+        // dimension, line, rail, officials lane, pit depth and camera framing in the same
+        // proportion. Skaters stay the same size, so the skating lane reads wider.
+        public const float RinkScale = 1.35f;
+        // WFTDA base proportions before the Pass 10 scale: 35 ft straights, 12.5 ft inside
+        // arc radius, 32.5 ft outside arc radius (Pass 6), 20 ft lane, 10 ft officials lane.
+        public const float TrackHalfStraight = 17.5f * RinkScale;   // half of the straight (23.625 ft)
+        public const float InnerArcRadius = 12.5f * RinkScale;      // 16.875 ft
+        public const float OuterArcRadius = 32.5f * RinkScale;      // 43.875 ft
+        public const float TrackRadius = (InnerArcRadius + OuterArcRadius) * 0.5f; // 30.375 ft
+        public const float TrackWidth = OuterArcRadius - InnerArcRadius;           // 27 ft
+        public const float TrackHalfWidth = TrackWidth * 0.5f;                    // 13.5 ft
+        public const float OfficialsLane = 10f * RinkScale;                        // 13.5 ft
+        public const float TrackEdgeMargin = 1.0f * RinkScale;                     // 1.35 ft
+        public const float JammerLineBehindPivot = 30f * RinkScale;               // 40.5 ft
+        public const float RinkLipHeight = 2.5f * RinkScale;                       // 3.375 ft
+        public const float FloorWidth = 240f * RinkScale;                          // 324 ft
+        public const float FloorDepth = 180f * RinkScale;                          // 243 ft
+        // Pass 10: visible penalty boxes in the pit, one per team, scaled with the rink.
+        public const float PenaltyBoxLength = 9f * RinkScale;                      // 12.15 ft
+        public const float PenaltyBoxWidth = 5.5f * RinkScale;                     // 7.425 ft
+        public const float PenaltyBoxCenterX = 8f * RinkScale;                     // 10.8 ft from centre
 
         // Skaters
         public const float SkaterRadius = 0.8f;
@@ -136,11 +143,14 @@ namespace DerbyOfTheDamned
         // across the oval glides along the line instead of stalling on it.
         // Pass 9: snappier player controls. Quicker start-up, quicker turns, and a faster
         // turn rate at low speed. Top speeds stay the same.
-        public const float PlayerAcceleration = 34.0f;
         public const float PlayerTurnRateDegrees = 560f;
         public const float PlayerLowSpeedTurnRateDegrees = 760f;
-        public const float PlayerCoastDeceleration = 2.6f;
-        public const float LaneAssistBand = 1.8f;
+        // Pass 10: pumping is the only way to gain speed. Each tap pushes the skater right
+        // away, up to the normal top speed cap. Without pumping she glides to a stop.
+        public const float PumpPushPerTap = 3.0f;        // ft/s added per Space pump tap
+        public const float PlayerPumpDrag = 3.2f;        // ft/s^2 speed loss while steering and gliding
+        public const float PlayerCoastDeceleration = 4.2f; // ft/s^2 speed loss with no direction held
+        public const float LaneAssistBand = 1.8f * RinkScale;
         public const float BurstAcceleration = 70f;
 
         // Juke dash
@@ -162,9 +172,9 @@ namespace DerbyOfTheDamned
         public const float BlockContactCooldown = 1.1f;   // blocker cannot hard block again for this long
         public const float BlockGraceSeconds = 0.8f;      // blocked jammer cannot be hard blocked again yet
 
-        // Pack / engagement zone (simplified)
-        public const float PackClusterRadius = 13.2f;
-        public const float PackHalfLength = 14.3f;
+        // Pack / engagement zone (simplified), scaled with the rink.
+        public const float PackClusterRadius = 13.2f * RinkScale;
+        public const float PackHalfLength = 14.3f * RinkScale;
 
         // Pass 9: real jam flow. Blockers never park: they hold a cruising pace in the pack and
         // only slow or angle in to block when the opposing jammer is close.
@@ -191,11 +201,11 @@ namespace DerbyOfTheDamned
         public const float PlayCooldown = 5.0f;
 
         public const float WallDuration = 5.5f;
-        public const float WallLead = 4.8f;
-        public const float WallLaneHalfSeparation = 1.4f;
-        public const float WallLaneCenterLimit = 3.5f;
-        public const float WallBreakDistance = 7.0f;
-        public const float WallSpringIdeal = 2.7f;
+        public const float WallLead = 4.8f * RinkScale;
+        public const float WallLaneHalfSeparation = 1.4f * RinkScale;
+        public const float WallLaneCenterLimit = 3.5f * RinkScale;
+        public const float WallBreakDistance = 7.0f * RinkScale;
+        public const float WallSpringIdeal = 2.7f * RinkScale;
         public const float WallSpringStrength = 3.0f;
 
         public const float WhipFlashSeconds = 0.9f;
@@ -231,11 +241,11 @@ namespace DerbyOfTheDamned
         public const float AiSubCheckSeconds = 0.8f;
 
         // Referee: skates in the officials lane outside the boundary and watches a cone.
-        public const float RefLateral = TrackHalfWidth + OfficialsLane * 0.5f; // 12 ft
-        public const float RefSpeed = 16f;
+        public const float RefLateral = TrackHalfWidth + OfficialsLane * 0.5f; // 20.25 ft
+        public const float RefSpeed = 16f * RinkScale;
         public const float RefHalfAngleDegrees = 15f;   // 30 degree cone
-        public const float RefVisionRange = 30f;        // 30 ft ahead
-        public const float RefLookAheadS = 9f;          // aim point ahead on the track
+        public const float RefVisionRange = 30f * RinkScale;        // 40.5 ft ahead
+        public const float RefLookAheadS = 9f * RinkScale;          // aim point ahead on the track
 
         // Dirty moves and fouls (Pass 4).
         // Pass 6: longer reach and a wider hit arc so dirty moves clearly land.
@@ -265,13 +275,13 @@ namespace DerbyOfTheDamned
 
         // Pass 5: rail slam, out of bounds, monster powers, arm break.
         public const float RailCrunchMinSpeed = 11f;
-        public const float InfieldDepth = 10f;
+        public const float InfieldDepth = 10f * RinkScale;
         public const float InfieldSpeedFactor = 0.55f;
-        public const float OutOfBoundsBehind = 0.5f;
-        public const float InfieldReEnterTargetBehind = 1.6f;
-        public const float AiChaseRangeBehind = 16f;
-        public const float AiChaseRangeAhead = 18f;
-        public const float ShoveOutLateralThreshold = -6f;
+        public const float OutOfBoundsBehind = 0.5f * RinkScale;
+        public const float InfieldReEnterTargetBehind = 1.6f * RinkScale;
+        public const float AiChaseRangeBehind = 16f * RinkScale;
+        public const float AiChaseRangeAhead = 18f * RinkScale;
+        public const float ShoveOutLateralThreshold = -6f * RinkScale;
         public const float ArmBreakElbowChance = 0.22f;
         public const float ArmBreakChargeChance = 0.35f;
 
@@ -307,8 +317,8 @@ namespace DerbyOfTheDamned
         // AI
         public const float InputBufferSeconds = 0.15f;   // Pass 9: short grace buffer so an early press still fires
         public const float AiPlayThinkInterval = 0.45f;
-        public const float AutoSwitchMinDistance = 18.7f;
-        public const float AutoSwitchAdvantage = 8.8f;
+        public const float AutoSwitchMinDistance = 18.7f * RinkScale;
+        public const float AutoSwitchAdvantage = 8.8f * RinkScale;
         public const float AutoSwitchDelay = 0.8f;
         public const float ManualSwitchGrace = 4.0f;
 
@@ -323,24 +333,18 @@ namespace DerbyOfTheDamned
         public const float CameraOrbitReturnDelay = 0.35f;       // s after the last look input before easing back
         public const float CameraOrbitReturnRateDegrees = 160f;   // deg/s ease back behind the skater
 
-        // Pass 6: back skating, pump momentum, soft inside edge.
-        public const float BackSkateSpeedFactor = 0.72f;
-        public const float SprintTapPush = 2.2f;
+        // Pass 6: pump momentum glide (Pass 10: the pump push is the speed gain).
         public const float SprintMomentumPerTap = 0.09f;
         public const float SprintMomentumDecayPerSecond = 0.45f;
         public const float SprintGlideSeconds = 0.7f;
         public const float SprintGlideMaxMultiplier = 1.14f;
         public const float SprintGlideAcceleration = 12f;
         public const float SprintGlideMinMomentum = 0.08f;
-        public const float SoftEdgeBand = 2f;
-        public const float SoftEdgeSpeedFactor = 0.8f;
-        public const float SoftEdgeNudge = 3.5f;
-        public const float SoftEdgeBreakSpeed = 7f;
-        public const float SoftEdgeNudgeCooldown = 0.25f;
         // Pass 7: camera is about 22% closer so the skaters read big on screen.
-        public const float CameraDistance = 234f;
+        // Pass 10: camera framing scales with the rink.
+        public const float CameraDistance = 234f * RinkScale;
         public const float CameraZoom = 0.78f;
-        public const float CameraFitPadding = 3f;
+        public const float CameraFitPadding = 3f * RinkScale;
 
         // Tutorial
         public const string TutorialSeenKey = "DerbyTutorialSeen";
@@ -776,24 +780,30 @@ namespace DerbyOfTheDamned
             return Mathf.Clamp(lateral, inner, outer);
         }
 
-        /// <summary>Pass 6: start of the soft edge band (2 ft before the inside line).</summary>
-        public static float SoftEdgeLimit
+    }
+
+    /// <summary>Pass 10: player skate push model. Pumping is the only way to gain speed.</summary>
+    public static class DerbySkatePush
+    {
+        /// <summary>One pump tap adds a push right away, capped at the speed cap.</summary>
+        public static float Pump(float speed, float cap)
         {
-            get { return -(DerbyConstants.TrackHalfWidth - DerbyConstants.SoftEdgeBand); }
+            float safeCap = Mathf.Max(0f, cap);
+            return Mathf.Min(safeCap, Mathf.Max(0f, speed) + DerbyConstants.PumpPushPerTap);
         }
 
-        /// <summary>Pass 6: a gentle drift stops at the soft edge; a hard push passes through.</summary>
-        public static float ClampSoftEdge(float projectedLateral, bool hardPush)
+        /// <summary>No pump: glide toward a stop at the given drag (ft/s^2).</summary>
+        public static float Glide(float speed, float drag, float dt)
         {
-            if (hardPush) return projectedLateral;
-            if (projectedLateral < SoftEdgeLimit) return SoftEdgeLimit;
-            return projectedLateral;
+            return Mathf.MoveTowards(Mathf.Max(0f, speed), 0f, Mathf.Max(0f, drag) * Mathf.Max(0f, dt));
         }
 
-        /// <summary>Pass 6: a shove or hard hit breaks past the soft edge into the infield.</summary>
-        public static bool IsHardPush(float inwardImpulseSpeed)
+        /// <summary>Number of pump taps needed to reach the cap from a starting speed.</summary>
+        public static int TapsToTopSpeed(float fromSpeed, float cap)
         {
-            return inwardImpulseSpeed >= DerbyConstants.SoftEdgeBreakSpeed;
+            float gap = Mathf.Max(0f, cap) - Mathf.Max(0f, fromSpeed);
+            if (gap <= 0f) return 0;
+            return Mathf.CeilToInt(gap / Mathf.Max(0.001f, DerbyConstants.PumpPushPerTap));
         }
     }
 
@@ -1108,20 +1118,6 @@ namespace DerbyOfTheDamned
             if (cooldownLeft > 0f) return "COOLDOWN " + cooldownLeft.ToString("0.0") + "s";
             if (recentFeedback) return recentHit ? "HIT!" : "MISS";
             return "READY";
-        }
-    }
-
-    /// <summary>Pass 6 back skating: face up the track and move backwards.</summary>
-    public static class DerbyBackSkate
-    {
-        public static bool IsBackSkating(bool backHeld, bool forwardHeld)
-        {
-            return backHeld && !forwardHeld;
-        }
-
-        public static float FacingHeading(bool backSkating, float trackTangentHeading, float moveHeading)
-        {
-            return backSkating ? trackTangentHeading : moveHeading;
         }
     }
 

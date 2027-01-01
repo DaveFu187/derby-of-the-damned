@@ -611,3 +611,47 @@ active or cooling down.
   rounds of subs into every slot keep rows and names unique),
   `CheckCameraFollowsFacing`, `CheckPass9Controls`; `CheckMovementFeel` updated
   for the new control numbers. Total 2745 passed, 0 failed.
+
+## Pass 10 update (bigger rink, open pit, forward only, pump to skate)
+
+- Rink scale: `DerbyConstants.RinkScale = 1.35` multiplies straights, arc radii,
+  lane width (20 -> 27 ft), lane edge margin (1.35), officials lane (13.5),
+  jammer line (40.5), rail lip (3.375), floor slab (324 x 243), camera distance
+  (315.9) and fit padding (4.05), pack cluster radius, pack half length, wall
+  play distances, AI lane lists, infield depth (13.5), out-of-bounds re-entry
+  behind (0.675), AI chase ranges, shove-out lateral threshold (-8.1), auto
+  switch distances, ref speed (21.6), ref vision range (40.5) and look ahead
+  (12.15). Camera zoom stays 0.78. Start slots in `DerbyGame` are scaled x1.35.
+  New `PenaltyBoxLength` 12.15, `PenaltyBoxWidth` 7.425, `PenaltyBoxCenterX`
+  10.8; `DerbyGame.BuildPenaltyBoxes` builds two team-tinted boxes with an
+  outline in the pit. Skaters stay the same size (sprite 4.8 ft, radius 0.8).
+- Open pit: removed the soft-edge constants (`SoftEdgeBand`,
+  `SoftEdgeSpeedFactor`, `SoftEdgeNudge`, `SoftEdgeBreakSpeed`,
+  `SoftEdgeNudgeCooldown`), `DerbyWall.SoftEdgeLimit`, `ClampSoftEdge`,
+  `IsHardPush`, `Skater.IsHardInwardPush`, `_softEdgeCooldown` and the soft
+  clamp in `MoveToRawPosition`. Movement now uses
+  `DerbyWall.ClampLateralIncludingInfield` directly. `ApplyLaneAssist` only
+  acts at the outer rail. Crossing the inside line still sets out of bounds,
+  slows (0.55x), blocks scoring and requires re-entry behind the exit point.
+- Forward only: removed `SkaterInput.BackSkating`, `_backSkating`,
+  `Skater.IsBackSkating`, `BackSkateSpeedFactor`, `DerbyBackSkate` and the
+  `flipX` backpedal flip. `Skater.TickDirect` always turns the heading toward
+  the move direction and moves forward along it.
+- Pump: new `PumpPushPerTap` 3.0, `PlayerPumpDrag` 3.2,
+  `PlayerCoastDeceleration` 4.2; removed `PlayerAcceleration`, `SprintTapPush`.
+  New `DerbySkatePush` (`Pump`, `Glide`, `TapsToTopSpeed`). `Skater.AddPumpPush`
+  adds the tap push up to the speed cap; `HandleSprintPump` calls it on every
+  Space tap
+ and still triggers the full-bar sprint. `TickDirect` has no thrust:
+  `DerbySkatePush.Glide` bleeds speed to zero. `DerbySprint` is unchanged.
+- HUD: tutorial body for the oval mentions the open pit; controls step explains
+  pump to skate and 360 degree facing; controls bar and pump bar titles
+  updated.
+- `DerbySliceChecks`: `CheckTrackDimensions`, `CheckTrackGeometry`,
+  `CheckStartPositions`, `CheckCameraFit`, `CheckMovementFeel`,
+  `CheckRefereeCone`, `CheckDirtyMovesAndFouls`, `CheckMouseAndPadBindings`,
+  `CheckHarderAi`, `CheckMomentumGlide` updated for scale and pump;
+  `CheckBackSkating` replaced by `CheckForwardAlwaysForward`; `CheckSoftEdge`
+  replaced by `CheckPitEntry`; new `CheckPass10RinkScale` and
+  `CheckPass10Pump`; `CheckPass9Controls` and `CheckCameraFollowsFacing`
+  updated. Total 3169 passed, 0 failed.

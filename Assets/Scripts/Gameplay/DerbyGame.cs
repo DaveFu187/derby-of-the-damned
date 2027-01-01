@@ -40,18 +40,19 @@ namespace DerbyOfTheDamned
         };
 
         // Start slots per team, indexed [team, teamSlot]. Slot 0 jammer, 1 pivot, 2-4 blockers,
-        // slot 5 bench (starts off the rink). Feet on the WFTDA track: jammers start behind
-        // the jammer line (30 ft behind the pivot line), the pack starts past the pivot line.
+        // slot 5 bench (starts off the rink). Feet on the track: jammers start behind the jammer
+        // line, the pack starts past the pivot line. Pass 10: scaled with the rink (x1.35).
+        private const float S = DerbyConstants.RinkScale;
         private static readonly float[,] StartS =
         {
-            { -32f, 6f, 3f, 3f, 6f, 0f },
-            { -34f, 6f, 3f, 3f, 6f, 0f }
+            { -32f * S, 6f * S, 3f * S, 3f * S, 6f * S, 0f },
+            { -34f * S, 6f * S, 3f * S, 3f * S, 6f * S, 0f }
         };
 
         private static readonly float[,] StartLateral =
         {
-            { -1.0f, -0.9f, -2.5f, 0.9f, 2.5f, 0f },
-            { 1.0f, 0.9f, -0.9f, 2.5f, -2.5f, 0f }
+            { -1.0f * S, -0.9f * S, -2.5f * S, 0.9f * S, 2.5f * S, 0f },
+            { 1.0f * S, 0.9f * S, -0.9f * S, 2.5f * S, -2.5f * S, 0f }
         };
 
         private DerbyTrack _track;
@@ -436,7 +437,7 @@ namespace DerbyOfTheDamned
                 "Floor",
                 _worldRoot,
                 new Vector3(0f, floorY - 0.5f, 0f),
-                new Vector3(240f, 1f, 180f),
+                new Vector3(DerbyConstants.FloorWidth, 1f, DerbyConstants.FloorDepth),
                 floorMaterial);
 
             const int segments = 192;
@@ -469,8 +470,11 @@ namespace DerbyOfTheDamned
             BuildBoundaryLine("OuterBoundary", DerbyConstants.TrackHalfWidth, boundaryMaterial);
             BuildBoundaryLine("OfficialsLaneEdge", outerLateral, boundaryMaterial);
             BuildBoundaryLine("InnerBoundary", -DerbyConstants.TrackHalfWidth, boundaryMaterial);
-            BuildAcrossTrackLine("PivotStartLine", 0f, pivotLineMaterial, 0.4f);
-            BuildAcrossTrackLine("JammerStartLine", _track.Length - DerbyConstants.JammerLineBehindPivot, jammerLineMaterial, 0.35f);
+            BuildAcrossTrackLine("PivotStartLine", 0f, pivotLineMaterial, 0.4f * DerbyConstants.RinkScale);
+            BuildAcrossTrackLine("JammerStartLine", _track.Length - DerbyConstants.JammerLineBehindPivot, jammerLineMaterial, 0.35f * DerbyConstants.RinkScale);
+
+            // Pass 10: visible penalty boxes in the pit, one per team, scaled with the rink.
+            BuildPenaltyBoxes();
 
             Material lineGold = DerbyVisuals.CreateMaterial("PlayLink", new Color(1f, 0.86f, 0.3f), true);
             Material lineGhastly = DerbyVisuals.CreateMaterial("WhipLinkGhastly", DerbyConstants.GhastlyColor, true);
@@ -485,6 +489,43 @@ namespace DerbyOfTheDamned
                 _wallLines[t].enabled = false;
                 _whipLines[t].enabled = false;
             }
+        }
+
+        /// <summary>Pass 10: two marked penalty boxes in the infield, scaled with the rink.</summary>
+        private void BuildPenaltyBoxes()
+        {
+            BuildPenaltyBox(
+                "PenaltyBox_Ghastly",
+                -DerbyConstants.PenaltyBoxCenterX,
+                DerbyVisuals.CreateMaterial("PenaltyBoxGhastly", new Color(0.30f, 0.18f, 0.52f, 1f), false));
+            BuildPenaltyBox(
+                "PenaltyBox_Cryptids",
+                DerbyConstants.PenaltyBoxCenterX,
+                DerbyVisuals.CreateMaterial("PenaltyBoxCryptids", new Color(0.12f, 0.26f, 0.46f, 1f), false));
+        }
+
+        private void BuildPenaltyBox(string name, float centerX, Material fillMaterial)
+        {
+            GameObject box = new GameObject(name);
+            box.transform.SetParent(_worldRoot, false);
+            float length = DerbyConstants.PenaltyBoxLength;
+            float width = DerbyConstants.PenaltyBoxWidth;
+            DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Cube,
+                name + "_Fill",
+                box.transform,
+                new Vector3(centerX, 0.02f, 0f),
+                new Vector3(length, 0.04f, width),
+                fillMaterial);
+
+            Material outlineMaterial = DerbyVisuals.CreateMaterial(name + "_Line", new Color(0.88f, 0.9f, 0.95f), true);
+            float hl = length * 0.5f;
+            float hw = width * 0.5f;
+            LineRenderer outline = DerbyVisuals.CreateLine(name + "_Outline", box.transform, outlineMaterial, 0.22f * DerbyConstants.RinkScale, true, 4);
+            outline.SetPosition(0, new Vector3(centerX - hl, 0.06f, -hw));
+            outline.SetPosition(1, new Vector3(centerX + hl, 0.06f, -hw));
+            outline.SetPosition(2, new Vector3(centerX + hl, 0.06f, hw));
+            outline.SetPosition(3, new Vector3(centerX - hl, 0.06f, hw));
         }
 
         private void BuildBoundaryLine(string name, float lateral, Material material)
@@ -966,11 +1007,10 @@ namespace DerbyOfTheDamned
             input.Steer = horizontal;
             input.MoveDirection = DerbyControls.CameraRelativeDirection(_camera.transform.rotation, horizontal, vertical);
 
-            // Pass 6: hold back (S / stick down) to face up the track and skate backwards.
-            input.BackSkating = DerbyBackSkate.IsBackSkating(vertical < -0.5f, vertical > 0.5f);
-
-            // Tap Space to pump the skates. A full stamina bar starts a short sprint.
-            // Blockers still block with Space on the same tap. Left click blocks only.
+            // Pass 10: every key is a direction on screen. The skater turns to face it and
+            // always skates forward, so S just turns around and skates the other way.
+            // Tap Space to pump the skates. Every tap gives a speed push right away;
+            // a full pump bar still starts a short sprint. Blockers still block on Space.
             if (Input.GetKeyDown(KeyCode.Space)) HandleSprintPump();
             return input;
         }
@@ -979,17 +1019,15 @@ namespace DerbyOfTheDamned
         {
             Skater controlled = ControlledSkater;
             if (controlled == null) return;
+            // Pass 10: every pump tap gives a speed push right away, even while the bar is
+            // filling, sprinting or cooling down. The top speed cap still applies.
+            controlled.AddPumpPush();
+            DerbySfx.PlayPump(controlled.GroundPosition);
             if (_sprint.Pump())
             {
                 controlled.AddSprintBurst();
                 DerbySfx.PlaySprint(controlled.GroundPosition);
                 AddBanner("SPRINT!", DerbyConstants.SelectionColor);
-            }
-            else if (_sprint.LastPumpAccepted)
-            {
-                // Pass 6: every accepted pump tap gives a small push.
-                controlled.AddImpulse(controlled.Forward * DerbyConstants.SprintTapPush);
-                DerbySfx.PlayPump(controlled.GroundPosition);
             }
         }
 

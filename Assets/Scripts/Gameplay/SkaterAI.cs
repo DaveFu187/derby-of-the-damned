@@ -11,16 +11,18 @@ namespace DerbyOfTheDamned
     /// </summary>
     public static class SkaterAI
     {
-        // Lanes across the 20 ft skating lane (lateral: negative = inside, positive = outside).
+        // Lanes across the skating lane (lateral: negative = inside, positive = outside).
         // Pass 9: more lanes so the jammer can pick the gap between two blockers.
-        private static readonly float[] JammerLanes = { -6.2f, -4.2f, -2.1f, 0f, 2.1f, 4.2f, 6.2f };
-        private static readonly float[] WallLaneOffsets = { -4.6f, -1.6f, 1.6f, 4.6f };
-        private static readonly float[] DefenseLanes = { -6.0f, -3.4f, -1.0f, 1.2f };
+        // Pass 10: lane positions scale with the wider rink.
+        private const float S = DerbyConstants.RinkScale;
+        private static readonly float[] JammerLanes = { -6.2f * S, -4.2f * S, -2.1f * S, 0f, 2.1f * S, 4.2f * S, 6.2f * S };
+        private static readonly float[] WallLaneOffsets = { -4.6f * S, -1.6f * S, 1.6f * S, 4.6f * S };
+        private static readonly float[] DefenseLanes = { -6.0f * S, -3.4f * S, -1.0f * S, 1.2f * S };
 
         // Wall lanes around the opposing jammer's lane, per formation slot (0 = pivot, 1..3 = blockers).
-        private static readonly float[] BlockLaneOffsets = { 0f, -2.4f, 2.4f, 0f };
+        private static readonly float[] BlockLaneOffsets = { 0f, -2.4f * S, 2.4f * S, 0f };
         // How much further ahead of the jammer each defender sets up. The pivot leads.
-        private static readonly float[] BlockLeadExtra = { 1.3f, 0f, 0f, -1.7f };
+        private static readonly float[] BlockLeadExtra = { 1.3f * S, 0f, 0f, -1.7f * S };
 
         private const float BlockLeadBase = 3.3f;
         private const float BlockLeadPerSpeed = 0.16f;

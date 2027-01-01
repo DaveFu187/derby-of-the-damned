@@ -52,8 +52,6 @@ namespace DerbyOfTheDamned
         private float _elbowCooldown;
         private float _tripCooldown;
         private float _heldTimer;
-        private bool _backSkating;
-        private float _softEdgeCooldown;
         private bool _injured;
         private bool _outOfBounds;
         private float _outExitS;
@@ -111,7 +109,6 @@ namespace DerbyOfTheDamned
         public float ElbowCooldown { get { return _elbowCooldown; } }
         public float TripCooldown { get { return _tripCooldown; } }
         public bool IsHeld { get { return _heldTimer > 0f; } }
-        public bool IsBackSkating { get { return _backSkating; } }
         public bool IsInjured { get { return _injured; } }
         public bool OutOfBounds { get { return _outOfBounds; } }
         public float OutExitS { get { return _outExitS; } }
@@ -464,8 +461,6 @@ namespace DerbyOfTheDamned
             _tripCooldown = 0f;
             _gassedTimer = 0f;
             _heldTimer = 0f;
-            _backSkating = false;
-            _softEdgeCooldown = 0f;
             _blockGraceTimer = 0f;
             _turnTurboCooldown = 0f;
             _wasInTurn = false;
@@ -511,8 +506,6 @@ namespace DerbyOfTheDamned
             _injured = false;
             _outOfBounds = false;
             _outExitS = 0f;
-            _backSkating = false;
-            _softEdgeCooldown = 0f;
             if (_powerState != null) _powerState.Reset();
             Speed = 0f;
             ImpulseVelocity = Vector3.zero;
@@ -542,7 +535,6 @@ namespace DerbyOfTheDamned
             _tripCooldown = Mathf.Max(0f, _tripCooldown - dt);
             if (_gassedTimer > 0f) _gassedTimer = Mathf.Max(0f, _gassedTimer - dt);
             if (_powerState != null) _powerState.Tick(dt);
-            _softEdgeCooldown = Mathf.Max(0f, _softEdgeCooldown - dt);
             _actionAnimTimer = Mathf.Max(0f, _actionAnimTimer - dt);
             _waterfallAnimTimer = Mathf.Max(0f, _waterfallAnimTimer - dt);
 
@@ -674,13 +666,17 @@ namespace DerbyOfTheDamned
             else if (move == DirtyMove.Trip) _tripCooldown = DerbyConstants.TripCooldown;
         }
 
-        /// <summary>Player control: face and move along the camera-relative world direction.</summary>
+        /// <summary>
+        /// Player control. Pass 10: one clean forward model. The skater can move any of 360
+        /// degrees in screen space, always skates forward in the direction she points, and the
+        /// body turns to face that way. Holding a direction only steers: it gives no thrust.
+        /// Pumping (Space) is the only way to gain speed, and without pumping she glides to a stop.
+        /// </summary>
         private void TickDirect(float dt, SkaterInput input, float maxSpeed, float boostMultiplier)
         {
             Vector3 direction = input.MoveDirection;
             direction.y = 0f;
-            _backSkating = input.BackSkating && direction.sqrMagnitude > 0.0001f && _laneBurstTimer <= 0f;
-            float steerMax = maxSpeed * (_backSkating ? DerbyConstants.BackSkateSpeedFactor : 1f);
+            bool steering = direction.sqrMagnitude > 0.0001f;
 
             if (_laneBurstTimer > 0f)
             {
@@ -694,18 +690,12 @@ namespace DerbyOfTheDamned
                 direction = blend.sqrMagnitude > 0.0001f ? blend.normalized : lane;
                 _headingDeg = DerbyTrack.HeadingDegrees(direction);
             }
-            else if (direction.sqrMagnitude > 0.0001f)
+            else if (steering)
             {
                 direction.Normalize();
                 direction = ApplyLaneAssist(direction);
                 float desiredHeading = DerbyTrack.HeadingDegrees(direction);
-                if (_backSkating)
-                {
-                    // Back skate: keep facing up the track while moving back.
-                    desiredHeading = _track.TangentHeadingAt(_trackS);
-                }
-                // Pass 9: faster steering at low speed and a quicker turn overall, so direction
-                // changes feel snappy without raising the top speed.
+                // Pass 9: faster steering at low speed and a quicker turn overall.
                 float speedRatio = Mathf.Clamp01(Mathf.Abs(Speed) / Mathf.Max(0.01f, BaseMaxSpeed));
                 float turnRate = Mathf.Lerp(
                     DerbyConstants.PlayerLowSpeedTurnRateDegrees,
@@ -716,15 +706,17 @@ namespace DerbyOfTheDamned
                     desiredHeading,
                     turnRate,
                     dt);
-                Speed = Mathf.MoveTowards(Speed, steerMax, DerbyConstants.PlayerAcceleration * dt);
             }
-            else
+
+            // Pass 10: no thrust from the keys. Between pumps the skater glides and slows down.
+            if (_laneBurstTimer <= 0f)
             {
-                Speed = Mathf.MoveTowards(Speed, 0f, DerbyConstants.PlayerCoastDeceleration * dt);
+                float drag = steering ? DerbyConstants.PlayerPumpDrag : DerbyConstants.PlayerCoastDeceleration;
+                Speed = DerbySkatePush.Glide(Speed, drag, dt);
             }
 
             // Ease back down after a boost ends.
-            Speed = DerbyBoost.EaseAfterBurst(Speed, steerMax, dt);
+            Speed = DerbyBoost.EaseAfterBurst(Speed, maxSpeed, dt);
 
             if (input.DashPressed && _dashCooldown <= 0f)
             {
@@ -737,6 +729,14 @@ namespace DerbyOfTheDamned
             }
         }
 
+        /// <summary>Pass 10: one pump tap gives a speed push right away, capped at the speed cap.</summary>
+        public void AddPumpPush()
+        {
+            float boost = _speedBoostTimer > 0f ? Mathf.Max(1f, _speedBoostMultiplier) : 1f;
+            float cap = BaseMaxSpeed * boost;
+            Speed = DerbySkatePush.Pump(Speed, cap);
+        }
+
         /// <summary>
         /// At the lane edge, if the desired direction pushes outward, glide along the lane
         /// line with a small inward nudge instead of stalling against the edge.
@@ -745,16 +745,16 @@ namespace DerbyOfTheDamned
         {
             float limit = DerbyConstants.TrackHalfWidth - DerbyConstants.TrackEdgeMargin;
             float band = DerbyConstants.LaneAssistBand;
+            // Pass 10: only the outer rail gets the lane assist. The inside line opens into
+            // the pit, so pushing across it is never deflected.
             bool nearOutside = _lateral > limit - band;
-            bool nearInside = _lateral < -limit + band;
-            if (!nearOutside && !nearInside) return desired;
+            if (!nearOutside) return desired;
 
             Vector3 probe = transform.position + desired * 2f;
             float probeS;
             float probeLat;
             _track.Project(probe, out probeS, out probeLat);
-            bool pushingOut = (nearOutside && probeLat > _lateral + 0.05f) ||
-                              (nearInside && probeLat < _lateral - 0.05f);
+            bool pushingOut = nearOutside && probeLat > _lateral + 0.05f;
             if (!pushingOut) return desired;
 
             Vector3 tangent = _track.TangentAt(_trackS);
@@ -769,7 +769,6 @@ namespace DerbyOfTheDamned
         /// <summary>AI control: throttle along the facing direction and steer the heading.</summary>
         private void TickSteer(float dt, SkaterInput input, float maxSpeed, float boostMultiplier)
         {
-            _backSkating = input.AllowReverse && input.Throttle < 0f && Speed < 0.5f;
             if (_laneBurstTimer > 0f)
             {
                 // AI jammer whip: hold the lane line and ride the boosted speed.
@@ -924,7 +923,7 @@ namespace DerbyOfTheDamned
                 if (clip != null)
                 {
                     int frame = DerbyAnim.FrameAt(move, clip.Count, _animClock, clip.Fps);
-                    _spriteRenderer.flipX = _backSkating;
+                    _spriteRenderer.flipX = false;
                     if (force || frame != _animFrame || _spriteRenderer.sprite != clip.Frames[frame])
                     {
                         _animFrame = frame;
@@ -938,7 +937,7 @@ namespace DerbyOfTheDamned
 
             _animFrame = -1;
             int direction = DerbyArt.DirectionIndex(Forward, _billboardCamera.transform.rotation);
-            _spriteRenderer.flipX = _backSkating;
+            _spriteRenderer.flipX = false;
             if (!force && direction == _spriteDirection) return;
             _spriteDirection = direction;
             Sprite sprite = DerbyArt.GetSprite(_artRow, direction);
@@ -1017,12 +1016,11 @@ namespace DerbyOfTheDamned
             float outerLimit = DerbyWall.Limit;
             bool outsideOuter = projectedLateral > outerLimit + 0.0005f;
 
-            // Pass 6: soft inside edge. Skating into the last 2 ft before the inside line
-            // slows and nudges the skater back; only a shove or hard hit pushes him out.
-            bool hardPush = IsHardInwardPush(projectedLateral, wrappedS);
-            bool softEdge = !_outOfBounds && !hardPush && projectedLateral < DerbyWall.SoftEdgeLimit;
-            float effectiveLateral = softEdge ? DerbyWall.ClampSoftEdge(projectedLateral, false) : projectedLateral;
-            float clampedLateral = DerbyWall.ClampLateralIncludingInfield(effectiveLateral);
+            // Pass 10: the pit is open. No soft edge and no invisible wall at the inside line:
+            // a skater can skate straight over the inside line into the infield. Crossing it
+            // makes her out of bounds (slow, cannot score) until she re-enters behind her exit
+            // point. Only the outer rail is solid and the pit has a depth limit.
+            float clampedLateral = DerbyWall.ClampLateralIncludingInfield(projectedLateral);
             float ds = DerbyTrack.WrapDelta(wrappedS - _trackS, _track.Length);
 
             _unwrappedS += ds;
@@ -1032,16 +1030,7 @@ namespace DerbyOfTheDamned
             Vector3 clamped = _track.PositionAt(_trackS, _lateral);
             transform.position = new Vector3(clamped.x, DerbyConstants.GroundY, clamped.z);
 
-            if (softEdge && _softEdgeCooldown <= 0f)
-            {
-                _softEdgeCooldown = DerbyConstants.SoftEdgeNudgeCooldown;
-                Speed *= DerbyConstants.SoftEdgeSpeedFactor;
-                Vector3 outwardSoft = _track.PositionAt(_trackS, _lateral + 1f) - _track.PositionAt(_trackS, _lateral);
-                outwardSoft.y = 0f;
-                if (outwardSoft.sqrMagnitude > 0.0001f) AddImpulse(outwardSoft.normalized * DerbyConstants.SoftEdgeNudge);
-            }
-
-            // Pass 5: crossing the inside boundary line shoves the skater into the infield.
+            // Pass 5: crossing the inside boundary line puts the skater in the pit (out of bounds).
             if (!_outOfBounds && DerbyOutOfBounds.CrossedInnerLine(_lateral))
             {
                 _outOfBounds = true;
@@ -1075,18 +1064,6 @@ namespace DerbyOfTheDamned
                     }
                 }
             }
-        }
-
-        /// <summary>Pass 6: a shove or hard hit carries enough inward impulse to cross the soft edge.</summary>
-        private bool IsHardInwardPush(float projectedLateral, float wrappedS)
-        {
-            if (_knockdownTimer > 0f || _wallStunTimer > 0f || _heldTimer > 0f) return true;
-            Vector3 inbound = _track.PositionAt(wrappedS, projectedLateral - 1f) - _track.PositionAt(wrappedS, projectedLateral);
-            inbound.y = 0f;
-            if (inbound.sqrMagnitude < 0.0001f) return false;
-            inbound.Normalize();
-            float inwardSpeed = Vector3.Dot(ImpulseVelocity, inbound);
-            return DerbyWall.IsHardPush(inwardSpeed);
         }
 
         private void TriggerWallSlam(Vector3 outward, float impactSpeed, float stun)

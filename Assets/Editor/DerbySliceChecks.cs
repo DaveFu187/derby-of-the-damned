@@ -72,17 +72,19 @@ namespace DerbyOfTheDamned.EditorTools
             CheckOutOfBounds();
             CheckMonsterPowers();
             CheckArmBreak();
-            CheckBackSkating();
+            CheckForwardAlwaysForward();
             CheckMomentumGlide();
             CheckMouseOrbitCamera();
             CheckDirtyHitReach();
-            CheckSoftEdge();
+            CheckPitEntry();
             CheckMouseAndPadBindings();
             CheckAnimationStrips();
             CheckPass9Flow();
             CheckNoDuplicateMonstersOnTeam();
             CheckCameraFollowsFacing();
             CheckPass9Controls();
+            CheckPass10RinkScale();
+            CheckPass10Pump();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -97,33 +99,40 @@ namespace DerbyOfTheDamned.EditorTools
         {
             DerbyTrack track = new DerbyTrack();
 
-            CheckNear(DerbyConstants.TrackHalfStraight * 2f, 35f, 0.001f, "Straights are 35 ft between arc centers");
-            CheckNear(DerbyConstants.InnerArcRadius, 12.5f, 0.001f, "Inside arc radius is 12.5 ft");
-            CheckNear(DerbyConstants.OuterArcRadius, 32.5f, 0.001f, "Outside arc radius is 32.5 ft (wider Pass 6 track)");
-            CheckNear(DerbyConstants.TrackRadius, 22.5f, 0.001f, "Centerline radius is the midpoint 22.5 ft");
-            CheckNear(DerbyConstants.TrackWidth, 20f, 0.001f, "Track lane is 20 ft wide (two 10 ft lanes)");
-            Check(DerbyConstants.TrackWidth > 14f, "Pass 6 widened the skating lane from 14 ft");
-            CheckNear(DerbyConstants.JammerLineBehindPivot, 30f, 0.001f, "Jammer line is 30 ft behind the pivot line");
+            // Pass 10: the whole rink is scaled up together by RinkScale (1.35).
+            float s = DerbyConstants.RinkScale;
+            CheckNear(s, 1.35f, 0.001f, "Pass 10: rink scale is 1.35");
+            CheckNear(DerbyConstants.TrackHalfStraight * 2f, 35f * s, 0.001f, "Straights scale with the rink (35 x 1.35 ft)");
+            CheckNear(DerbyConstants.InnerArcRadius, 12.5f * s, 0.001f, "Inside arc radius scales (12.5 x 1.35 ft)");
+            CheckNear(DerbyConstants.OuterArcRadius, 32.5f * s, 0.001f, "Outside arc radius scales (32.5 x 1.35 ft)");
+            CheckNear(DerbyConstants.TrackRadius, 22.5f * s, 0.001f, "Centerline radius scales (22.5 x 1.35 ft)");
+            CheckNear(DerbyConstants.TrackWidth, 20f * s, 0.001f, "Track lane scales to 27 ft wide");
+            Check(DerbyConstants.TrackWidth > 20f, "Pass 10 widens the skating lane past Pass 6 (" + DerbyConstants.TrackWidth + " ft)");
+            CheckNear(DerbyConstants.TrackHalfWidth, 10f * s, 0.001f, "Half lane is 13.5 ft");
+            CheckNear(DerbyConstants.JammerLineBehindPivot, 30f * s, 0.001f, "Jammer line scales to 40.5 ft behind the pivot line");
 
-            float expectedLength = 4f * 17.5f + 2f * Mathf.PI * 22.5f;
-            CheckNear(track.Length, expectedLength, 0.01f, "Centerline length = 4*17.5 + 2*pi*22.5");
-            CheckNear(track.Length, 211.37f, 0.05f, "Centerline length is about 211.4 ft");
+            float expectedLength = 4f * (17.5f * s) + 2f * Mathf.PI * (22.5f * s);
+            CheckNear(track.Length, expectedLength, 0.01f, "Centerline length = 4*halfStraight + 2*pi*trackRadius");
+            CheckNear(track.Length, 211.37f * s, 0.1f, "Centerline length scales to about " + (211.37f * s).ToString("0.0") + " ft");
 
-            float insidePerimeter = 4f * 17.5f + 2f * Mathf.PI * 12.5f;
-            CheckNear(insidePerimeter, 148.54f, 0.05f, "Inside perimeter is the WFTDA 148.5 ft");
+            float insidePerimeter = 4f * (17.5f * s) + 2f * Mathf.PI * (12.5f * s);
+            CheckNear(insidePerimeter, 148.54f * s, 0.1f, "Inside perimeter scales to about 200.5 ft");
 
-            float footprintLength = 35f + 2f * 32.5f;
-            float footprintWidth = 2f * 32.5f;
-            CheckNear(footprintLength, 100f, 0.001f, "Track footprint is 100 ft long");
-            CheckNear(footprintWidth, 65f, 0.001f, "Track footprint is 65 ft wide");
-            CheckNear(DerbyConstants.OfficialsLane, 10f, 0.001f, "Officials lane is 10 ft");
-            CheckNear(footprintLength + 2f * DerbyConstants.OfficialsLane, 120f, 0.001f, "Padded footprint is 120 ft long");
-            CheckNear(footprintWidth + 2f * DerbyConstants.OfficialsLane, 85f, 0.001f, "Padded footprint is 85 ft wide");
+            float footprintLength = 35f * s + 2f * 32.5f * s;
+            float footprintWidth = 2f * 32.5f * s;
+            CheckNear(footprintLength, 100f * s, 0.001f, "Track footprint scales to 135 ft long");
+            CheckNear(footprintWidth, 65f * s, 0.001f, "Track footprint scales to 87.75 ft wide");
+            CheckNear(DerbyConstants.OfficialsLane, 10f * s, 0.001f, "Officials lane scales to 13.5 ft");
+            CheckNear(footprintLength + 2f * DerbyConstants.OfficialsLane, 120f * s, 0.001f, "Padded footprint scales to 162 ft long");
+            CheckNear(footprintWidth + 2f * DerbyConstants.OfficialsLane, 85f * s, 0.001f, "Padded footprint scales to 114.75 ft wide");
+            CheckNear(DerbyConstants.FloorWidth, 240f * s, 0.001f, "Floor slab scales with the rink (324 ft)");
+            CheckNear(DerbyConstants.FloorDepth, 180f * s, 0.001f, "Floor slab depth scales with the rink (243 ft)");
+            CheckNear(DerbyConstants.RinkLipHeight, 2.5f * s, 0.001f, "Rail lip height scales with the rink");
 
-            // Pivot line at s=0, jammer line 30 ft behind it along the track.
+            // Pivot line at s=0, jammer line scaled behind it along the track.
             float jammerLineS = track.Length - DerbyConstants.JammerLineBehindPivot;
             float gap = DerbyTrack.WrapDelta(0f - jammerLineS, track.Length);
-            CheckNear(gap, 30f, 0.01f, "Distance along the track from jammer line to pivot line is 30 ft");
+            CheckNear(gap, 30f * s, 0.01f, "Distance along the track from jammer line to pivot line scales to 40.5 ft");
             Check(jammerLineS > 0f && jammerLineS < track.Length, "Jammer line sits inside the track loop");
         }
 
@@ -155,9 +164,9 @@ namespace DerbyOfTheDamned.EditorTools
             float arcMid = 2f * DerbyConstants.TrackHalfStraight + arcLength * 0.5f;
             Vector3 inner = track.PositionAt(arcMid, -DerbyConstants.TrackHalfWidth);
             Vector3 outer = track.PositionAt(arcMid, DerbyConstants.TrackHalfWidth);
-            CheckNear(inner.x - DerbyConstants.TrackHalfStraight, 12.5f, 0.01f, "Inside arc radius at the turn is 12.5 ft");
-            CheckNear(outer.x - DerbyConstants.TrackHalfStraight, 32.5f, 0.01f, "Outside arc radius at the turn is 32.5 ft");
-            CheckNear(outer.x - inner.x, 20f, 0.01f, "Lane width through the turn is 20 ft");
+            CheckNear(inner.x - DerbyConstants.TrackHalfStraight, 12.5f * DerbyConstants.RinkScale, 0.01f, "Inside arc radius at the turn scales (16.875 ft)");
+            CheckNear(outer.x - DerbyConstants.TrackHalfStraight, 32.5f * DerbyConstants.RinkScale, 0.01f, "Outside arc radius at the turn scales (43.875 ft)");
+            CheckNear(outer.x - inner.x, 20f * DerbyConstants.RinkScale, 0.01f, "Lane width through the turn scales to 27 ft");
 
             // Counter-clockwise travel: tangent on the bottom straight is +X.
             Vector3 bottomTangent = track.TangentAt(1f);
@@ -168,8 +177,9 @@ namespace DerbyOfTheDamned.EditorTools
         private static void CheckStartPositions()
         {
             DerbyTrack track = new DerbyTrack();
-            float[,] startS = { { -32f, 6f, 3f, 3f, 6f }, { -34f, 6f, 3f, 3f, 6f } };
-            float[,] startLateral = { { -1.0f, -0.9f, -2.5f, 0.9f, 2.5f }, { 1.0f, 0.9f, -0.9f, 2.5f, -2.5f } };
+            float s = DerbyConstants.RinkScale;
+            float[,] startS = { { -32f * s, 6f * s, 3f * s, 3f * s, 6f * s }, { -34f * s, 6f * s, 3f * s, 3f * s, 6f * s } };
+            float[,] startLateral = { { -1.0f * s, -0.9f * s, -2.5f * s, 0.9f * s, 2.5f * s }, { 1.0f * s, 0.9f * s, -0.9f * s, 2.5f * s, -2.5f * s } };
             float limit = DerbyConstants.TrackHalfWidth - DerbyConstants.TrackEdgeMargin;
 
             for (int t = 0; t < 2; t++)
@@ -433,7 +443,9 @@ namespace DerbyOfTheDamned.EditorTools
             // Pass 7: ortho size is 20 to 25 percent smaller than the full-rink fit.
             float full169 = Mathf.Max(maxY, maxX / (16f / 9f)) + DerbyConstants.CameraFitPadding;
             float size169 = full169 * DerbyConstants.CameraZoom;
-            Check(size169 > 25f && size169 < 60f, "Ortho size for the zoomed rink is sane (" + size169 + ")");
+            Check(size169 > 40f && size169 < 100f, "Ortho size for the zoomed rink is sane (" + size169 + ")");
+            CheckNear(DerbyConstants.CameraDistance, 234f * DerbyConstants.RinkScale, 0.001f, "Camera distance scales with the rink");
+            CheckNear(DerbyConstants.CameraFitPadding, 3f * DerbyConstants.RinkScale, 0.001f, "Camera fit padding scales with the rink");
             Check(size169 < full169 * 0.82f && size169 > full169 * 0.72f, "Camera is about 20 to 25 percent closer (" + size169 + " vs " + full169 + ")");
 
             // Isometric angle: camera looks down, yaw 45.
@@ -458,10 +470,9 @@ namespace DerbyOfTheDamned.EditorTools
         {
             float turnRate = DerbyConstants.PlayerTurnRateDegrees;
             Check(turnRate >= 500f, "Pass 9: player turn rate is quicker (" + turnRate + " deg/s)");
-            Check(DerbyConstants.PlayerAcceleration > 17f && DerbyConstants.PlayerAcceleration <= 45f,
-                "Pass 9: player reaches full speed quicker (" + DerbyConstants.PlayerAcceleration + " ft/s^2)");
-            Check(DerbyConstants.PlayerCoastDeceleration < DerbyConstants.CoastDeceleration,
-                "Player keeps more glide when keys are released");
+            Check(DerbyConstants.PumpPushPerTap > 0f, "Pass 10: every pump tap pushes speed (" + DerbyConstants.PumpPushPerTap + " ft/s)");
+            Check(DerbyConstants.PlayerPumpDrag < DerbyConstants.PlayerCoastDeceleration,
+                "Pass 10: holding a direction glides longer than coasting with no input");
 
             // Heading turns smoothly toward the key direction instead of snapping.
             float dt = 1f / 60f;
@@ -734,7 +745,7 @@ namespace DerbyOfTheDamned.EditorTools
             float half = DerbyConstants.RefHalfAngleDegrees;
             float range = DerbyConstants.RefVisionRange;
             Check(half * 2f >= 25f && half * 2f <= 35f, "Ref cone is 25 to 35 degrees wide (" + (half * 2f) + " deg)");
-            Check(range >= 25f && range <= 35f, "Ref cone reaches 25 to 35 ft ahead (" + range + " ft)");
+            CheckNear(range, 30f * DerbyConstants.RinkScale, 0.01f, "Ref cone range scales with the rink (" + range + " ft)");
 
             Vector3 refPos = Vector3.zero;
             Vector3 forward = Vector3.forward;
@@ -744,9 +755,9 @@ namespace DerbyOfTheDamned.EditorTools
             Vector3 outsideEdge = Quaternion.Euler(0f, 20f, 0f) * Vector3.forward * 20f;
             Check(!DerbyRef.IsInCone(refPos, forward, outsideEdge, half, range), "Target 20 deg off centre is outside the cone");
             Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, -10f), half, range), "Target behind the ref is outside the cone");
-            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, 40f), half, range), "Target 40 ft ahead is out of range");
-            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, -30f), half, range), "Target 30 ft behind is both behind and out of range");
-            Check(DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, 29f), half, range), "Target 29 ft ahead is still in range");
+            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, range + 2f), half, range), "Target past the cone range is out of range");
+            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, -30f), half, range), "Target behind the ref is out of the cone");
+            Check(DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, range - 1f), half, range), "Target just inside the cone range is still in range");
 
             // The ref skates in the officials lane outside the boundary.
             Check(DerbyConstants.RefLateral > DerbyConstants.TrackHalfWidth, "Ref lateral is outside the rink boundary");
@@ -783,7 +794,7 @@ namespace DerbyOfTheDamned.EditorTools
             Vector3 refForward = Vector3.forward;
             Check(DerbyFouls.RefSees(new Vector3(0f, 0f, 15f), refPos, refForward), "Foul is called when the target is in the cone");
             Check(!DerbyFouls.RefSees(new Vector3(0f, 0f, -15f), refPos, refForward), "No foul when the ref faces away");
-            Check(!DerbyFouls.RefSees(new Vector3(0f, 0f, 32f), refPos, refForward), "No foul when the target is out of the ref's range");
+            Check(!DerbyFouls.RefSees(new Vector3(0f, 0f, DerbyConstants.RefVisionRange + 2f), refPos, refForward), "No foul when the target is out of the ref's range");
             Check(!DerbyFouls.RefSees(new Vector3(15f, 0f, 2f), refPos, refForward), "No foul when the target is off to the side");
 
             DerbyPenaltyBox box = new DerbyPenaltyBox();
@@ -899,7 +910,7 @@ namespace DerbyOfTheDamned.EditorTools
                 "AI waits for the dirty move cooldown");
 
             // AI shoves the opposing jammer out when he is near the inside line.
-            Check(DerbyAI.ShouldShoveOut(-7f), "AI aims to shove out a jammer near the inside line");
+            Check(DerbyAI.ShouldShoveOut(DerbyConstants.ShoveOutLateralThreshold - 1f), "AI aims to shove out a jammer near the inside line");
             Check(!DerbyAI.ShouldShoveOut(1f), "AI does not try to shove out a jammer in mid-lane");
 
             // Jammer loses speed when blocked (real contact).
@@ -1103,27 +1114,42 @@ namespace DerbyOfTheDamned.EditorTools
             Check(!sub.Force(-1, DerbyConstants.BenchSlot), "Invalid injured slot is rejected");
         }
 
-        // ---------- 22. Pass 6: back skating ----------
-        private static void CheckBackSkating()
+        // ---------- 22. Pass 10: forward is always forward (no back-skate mode) ----------
+        private static void CheckForwardAlwaysForward()
         {
-            Check(DerbyBackSkate.IsBackSkating(true, false), "Holding back (S) starts back skating");
-            Check(!DerbyBackSkate.IsBackSkating(true, true), "Back plus forward is not back skating");
-            Check(!DerbyBackSkate.IsBackSkating(false, true), "Forward is not back skating");
-            Check(DerbyConstants.BackSkateSpeedFactor > 0.4f && DerbyConstants.BackSkateSpeedFactor < 1f,
-                "Back skating is slower than forward (" + DerbyConstants.BackSkateSpeedFactor + "x)");
+            // Any of 360 degrees is just a move direction. The skater faces it and skates
+            // forward. The old S backpedal flip is gone.
+            for (int deg = 0; deg < 360; deg += 15)
+            {
+                Vector3 dir = new Vector3(Mathf.Sin(deg * Mathf.Deg2Rad), 0f, Mathf.Cos(deg * Mathf.Deg2Rad));
+                float heading = DerbyTrack.HeadingDegrees(dir);
+                Vector3 forward = new Vector3(Mathf.Sin(heading * Mathf.Deg2Rad), 0f, Mathf.Cos(heading * Mathf.Deg2Rad));
+                Check(Vector3.Dot(forward, dir) > 0.999f, "Move direction " + deg + " deg is also the facing (forward)");
+            }
 
-            float trackHeading = 90f;
-            float moveHeading = 270f;
-            CheckNear(DerbyBackSkate.FacingHeading(true, trackHeading, moveHeading), trackHeading, 0.001f,
-                "Back skating faces up the track, not the move direction");
-            CheckNear(DerbyBackSkate.FacingHeading(false, trackHeading, moveHeading), moveHeading, 0.001f,
-                "Forward skating faces the move direction");
+            // Pressing the opposite key is a 180 degree turn, not a backwards gear.
+            DerbyTrack track = new DerbyTrack();
+            float startHeading = track.TangentHeadingAt(0f);
+            Vector3 startForward = new Vector3(Mathf.Sin(startHeading * Mathf.Deg2Rad), 0f, Mathf.Cos(startHeading * Mathf.Deg2Rad));
+            float opposite = DerbyTrack.HeadingDegrees(-startForward);
+            Check(Mathf.Abs(Mathf.DeltaAngle(startHeading, opposite)) > 179f, "The opposite direction is a 180 degree turn");
+
+            float turned = startHeading;
+            float turnRate = DerbyConstants.PlayerTurnRateDegrees;
+            int frames = 0;
+            while (Mathf.Abs(Mathf.DeltaAngle(turned, opposite)) > 0.1f && frames < 600)
+            {
+                turned = DerbyControls.TurnHeading(turned, opposite, turnRate, 1f / 60f);
+                frames++;
+            }
+            Check(frames > 0 && frames < 60, "A 180 degree turn-around takes under one second (" + frames + " frames)");
+            CheckNear(DerbyOrbit.BehindYaw(turned), opposite, 0.2f, "Camera sits behind the skater after a turn-around");
         }
 
         // ---------- 23. Pass 6: pump momentum and glide ----------
         private static void CheckMomentumGlide()
         {
-            Check(DerbyConstants.SprintTapPush > 0f, "Each pump tap gives a push");
+            Check(DerbyConstants.PumpPushPerTap > 0f, "Each pump tap gives a push");
             Check(DerbyConstants.SprintGlideSeconds > 0.2f && DerbyConstants.SprintGlideSeconds < 1.5f,
                 "Momentum glide is a short glide (" + DerbyConstants.SprintGlideSeconds + " s)");
             Check(DerbyConstants.SprintGlideMaxMultiplier > 1f && DerbyConstants.SprintGlideMaxMultiplier < DerbyConstants.SprintMaxMultiplier,
@@ -1240,28 +1266,31 @@ namespace DerbyOfTheDamned.EditorTools
             Check(DerbyDirty.StatusText(0f, true, false) == "MISS", "HUD shows MISS when the move missed");
         }
 
-        // ---------- 26. Pass 6: soft inside edge ----------
-        private static void CheckSoftEdge()
+        // ---------- 26. Pass 10: the pit is open (no invisible wall at the inside line) ----------
+        private static void CheckPitEntry()
         {
             float half = DerbyConstants.TrackHalfWidth;
-            CheckNear(DerbyConstants.SoftEdgeBand, 2f, 0.001f, "Soft edge is the last 2 ft before the inside line");
-            CheckNear(DerbyWall.SoftEdgeLimit, -(half - 2f), 0.001f, "Soft edge starts 2 ft before the inside line");
-            Check(DerbyWall.SoftEdgeLimit > -half, "Soft edge sits inside the skating lane");
-            Check(DerbyConstants.SoftEdgeSpeedFactor < 1f, "Soft edge slows the skater (" + DerbyConstants.SoftEdgeSpeedFactor + "x)");
-            Check(DerbyConstants.SoftEdgeNudge > 0f, "Soft edge nudges the skater back");
+            float inner = -(half + DerbyConstants.InfieldDepth);
+            CheckNear(DerbyConstants.InfieldDepth, 10f * DerbyConstants.RinkScale, 0.001f, "Pit depth scales with the rink (13.5 ft)");
+            CheckNear(DerbyWall.Limit, half - DerbyConstants.TrackEdgeMargin, 0.001f, "Outer rail limit scales with the rink");
 
-            float gentle = -half - 1f;
-            float clamped = DerbyWall.ClampSoftEdge(gentle, false);
-            CheckNear(clamped, DerbyWall.SoftEdgeLimit, 0.001f, "A gentle drift stops at the soft edge");
-            Check(clamped > -half, "A gentle drift does not cross the inside line");
-            CheckNear(DerbyWall.ClampSoftEdge(gentle, true), gentle, 0.001f, "A hard push passes the soft edge");
-            CheckNear(DerbyWall.ClampSoftEdge(2f, false), 2f, 0.001f, "Soft edge does nothing in mid-lane");
-            CheckNear(DerbyWall.ClampSoftEdge(-half - 0.5f, false), DerbyWall.SoftEdgeLimit, 0.001f,
-                "Skating into the band is pushed back to its start");
+            // No soft edge and no clamp on the inside line: skating straight in is allowed.
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(-half - 0.5f), -half - 0.5f, 0.001f, "A skater can cross the inside line into the pit");
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(-half - 1f), -half - 1f, 0.001f, "Crossing the inside line is not clamped");
+            Check(DerbyWall.ClampLateralIncludingInfield(-half - 1f) < -half, "The pit is beyond the inside line");
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(-500f), inner, 0.001f, "The pit has a depth limit, far past the inside line");
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(500f), DerbyWall.Limit, 0.001f, "The outer rail is still solid");
+            Check(DerbyConstants.InfieldDepth >= 10f, "There is real room in the pit (" + DerbyConstants.InfieldDepth + " ft)");
 
-            Check(!DerbyWall.IsHardPush(DerbyConstants.SoftEdgeBreakSpeed - 1f), "A gentle contact does not break the soft edge");
-            Check(DerbyWall.IsHardPush(DerbyConstants.SoftEdgeBreakSpeed), "A hard hit breaks the soft edge");
-            Check(DerbyWall.IsHardPush(DerbyConstants.PowerShoveImpulse * 0.5f), "A shove can knock a skater out of bounds");
+            // Existing rules still apply: out of bounds, slow, no score, re-enter behind.
+            Check(DerbyOutOfBounds.CrossedInnerLine(-half - 0.1f), "Crossing the inside line puts the skater out of bounds");
+            Check(!DerbyOutOfBounds.CrossedInnerLine(-half + 0.5f), "A skater inside the lane is still in bounds");
+            Check(DerbyConstants.InfieldSpeedFactor > 0f && DerbyConstants.InfieldSpeedFactor < 1f, "The pit slows the skater (" + DerbyConstants.InfieldSpeedFactor + "x)");
+            Check(!DerbyOutOfBounds.CanScore(true), "A jammer in the pit cannot score");
+            DerbyTrack track = new DerbyTrack();
+            Check(DerbyOutOfBounds.IsLegalReEntry(10f, 8f, track.Length), "Re-entering behind the exit point is legal");
+            Check(DerbyOutOfBounds.IsCutting(10f, 12f, track.Length), "Re-entering ahead of the exit point is cutting the track");
+            Check(DerbyOutOfBounds.IsCutting(10f, 10.2f, track.Length), "Re-entering at the exit point is cutting the track");
         }
 
         // ---------- 27. Pass 7: mouse and controller bindings, zoom, team markers ----------
@@ -1310,8 +1339,9 @@ namespace DerbyOfTheDamned.EditorTools
             Check(!DerbyBindings.PointInAnyRect(new Vector2(100f, 50f), null), "Null HUD rect list is safe");
 
             // Pass 7 camera distance: about 20 to 25 percent closer, lower pitch kept.
-            Check(DerbyConstants.CameraDistance < 300f * 0.81f && DerbyConstants.CameraDistance > 300f * 0.74f,
-                "Camera distance is 20 to 25 percent closer (" + DerbyConstants.CameraDistance + ")");
+            float baseDistance = 300f * DerbyConstants.RinkScale;
+            Check(DerbyConstants.CameraDistance < baseDistance * 0.81f && DerbyConstants.CameraDistance > baseDistance * 0.74f,
+                "Camera distance is 20 to 25 percent closer on the scaled rink (" + DerbyConstants.CameraDistance + ")");
             Check(DerbyConstants.CameraZoom < 0.81f && DerbyConstants.CameraZoom > 0.74f,
                 "Camera ortho zoom is 20 to 25 percent closer (" + DerbyConstants.CameraZoom + ")");
             Check(DerbyConstants.CameraPitchDegrees >= 25f && DerbyConstants.CameraPitchDegrees <= 30f,
@@ -1514,10 +1544,11 @@ namespace DerbyOfTheDamned.EditorTools
                 Check(Vector3.Dot(camToSkater, skaterForward) > 0.999f, "Camera sits behind the skater's back at heading " + heading);
             }
 
-            // Back skating faces up the track, so the camera swings to look up the track too.
-            float trackHeading = 30f;
-            float backFacing = DerbyBackSkate.FacingHeading(true, trackHeading, trackHeading + 180f);
-            CheckNear(DerbyOrbit.BehindYaw(backFacing), trackHeading, 0.001f, "When skating backwards the camera stays behind the facing, up the track");
+            // Pass 10: turning around to skate the other way swings the camera behind the new facing.
+            float turnFacing = 135f;
+            CheckNear(DerbyOrbit.BehindYaw(turnFacing), turnFacing, 0.001f, "After a turn-around the camera sits behind the new facing");
+            float swung = DerbyOrbit.FollowYaw(0f, turnFacing, DerbyConstants.CameraFollowRateDegrees, 1f);
+            CheckNear(swung, turnFacing, 0.01f, "Follow yaw swings to a turned-around facing");
 
             // Mouse orbit is temporary: it eases back to zero, never back past zero.
             CheckNear(DerbyOrbit.ReturnOrbit(40f, 160f, 0.1f), 24f, 0.01f, "Orbit eases back toward behind the skater");
@@ -1531,22 +1562,12 @@ namespace DerbyOfTheDamned.EditorTools
         {
             CheckNear(DerbyConstants.MaxSpeedJammer, 19.2f, 0.001f, "Pass 9: jammer top speed is unchanged");
             CheckNear(DerbyConstants.MaxSpeedBlocker, 13.0f, 0.001f, "Pass 9: blocker top speed is unchanged");
-            Check(DerbyConstants.PlayerAcceleration > 17f, "Pass 9: player start-up is shorter than Pass 8 (" + DerbyConstants.PlayerAcceleration + " vs 17 ft/s^2)");
             Check(DerbyConstants.PlayerTurnRateDegrees > 420f, "Pass 9: player turn rate is quicker than Pass 8 (" + DerbyConstants.PlayerTurnRateDegrees + " vs 420 deg/s)");
             Check(DerbyConstants.PlayerLowSpeedTurnRateDegrees > DerbyConstants.PlayerTurnRateDegrees,
                 "Pass 9: steering is faster at low speed (" + DerbyConstants.PlayerLowSpeedTurnRateDegrees + " deg/s at rest)");
 
-            // Time to full speed: about half a second now, was more than a second.
             float dt = 1f / 60f;
-            float speed = 0f;
-            int frames = 0;
-            while (speed < DerbyConstants.MaxSpeedJammer && frames < 600)
-            {
-                speed = Mathf.MoveTowards(speed, DerbyConstants.MaxSpeedJammer, DerbyConstants.PlayerAcceleration * dt);
-                frames++;
-            }
-            float seconds = frames * dt;
-            Check(seconds < 0.7f, "Pass 9: player reaches top speed in under 0.7 s (" + seconds.ToString("0.00") + " s)");
+            Check(DerbyConstants.PlayerCoastDeceleration > 0f, "Without a pump the skater slows to a stop (" + DerbyConstants.PlayerCoastDeceleration + " ft/s^2)");
 
             // Low speed turn rate is used at rest and blends to the top-speed rate.
             float lowRate = Mathf.Lerp(DerbyConstants.PlayerLowSpeedTurnRateDegrees, DerbyConstants.PlayerTurnRateDegrees, 0f);
@@ -1559,6 +1580,90 @@ namespace DerbyOfTheDamned.EditorTools
 
             Check(DerbyConstants.InputBufferSeconds > 0f && DerbyConstants.InputBufferSeconds <= 0.3f,
                 "Pass 9: a short press buffer keeps an early press (" + DerbyConstants.InputBufferSeconds + " s)");
+        }
+
+        // ---------- 33. Pass 10: whole rink scaled up, skater still reads against the lane ----------
+        private static void CheckPass10RinkScale()
+        {
+            float s = DerbyConstants.RinkScale;
+            CheckNear(s, 1.35f, 0.001f, "Pass 10: rink scale is 1.35");
+            CheckNear(DerbyConstants.TrackWidth, 27f, 0.001f, "The skating lane is 27 ft wide (was 20 ft)");
+            CheckNear(DerbyConstants.OfficialsLane, 13.5f, 0.001f, "The officials lane scales to 13.5 ft");
+            CheckNear(DerbyConstants.RefLateral, 13.5f + 6.75f, 0.001f, "The ref lane centre scales with the rink");
+            CheckNear(DerbyConstants.RefVisionRange, 40.5f, 0.001f, "The ref vision range scales to 40.5 ft");
+            CheckNear(DerbyConstants.RefSpeed, 16f * s, 0.001f, "The ref speed scales to keep up on the bigger rink");
+            CheckNear(DerbyConstants.PackHalfLength, 14.3f * s, 0.001f, "The engagement zone scales with the rink");
+            CheckNear(DerbyConstants.PackClusterRadius, 13.2f * s, 0.001f, "The pack cluster radius scales with the rink");
+            CheckNear(DerbyConstants.WaterfallContactRange, 3.2f, 0.001f, "Skater contact reaches stay tied to skater size");
+            CheckNear(DerbyConstants.BlockRange, 2.3f, 0.001f, "Block reach stays tied to skater size");
+            CheckNear(DerbyConstants.PenaltyBoxLength, 9f * s, 0.001f, "Penalty box length scales with the rink");
+            CheckNear(DerbyConstants.PenaltyBoxWidth, 5.5f * s, 0.001f, "Penalty box width scales with the rink");
+            Check(DerbyConstants.PenaltyBoxCenterX + DerbyConstants.PenaltyBoxLength * 0.5f < DerbyConstants.TrackHalfStraight,
+                "Penalty boxes fit inside the pit");
+            CheckNear(DerbyConstants.CameraDistance, 234f * s, 0.001f, "Camera distance scales with the rink");
+
+            // A skater's size against the wider lane: she stays the same size, the lane is bigger.
+            float skaterWidth = DerbyConstants.SkaterRadius * 2f;
+            float skaterHeight = DerbyConstants.RosterCellPixels / DerbyArt.PixelsPerUnit;
+            CheckNear(skaterHeight, 4.8f, 0.001f, "A skater is still 4.8 ft tall");
+            Check(DerbyConstants.TrackWidth >= skaterWidth * 12f, "The lane fits at least 12 skater widths (" + (DerbyConstants.TrackWidth / skaterWidth).ToString("0.0") + ")");
+            Check(DerbyConstants.TrackWidth >= skaterHeight * 4f, "The lane is at least 4 skater heights wide (" + (DerbyConstants.TrackWidth / skaterHeight).ToString("0.0") + ")");
+            Check(DerbyConstants.TrackWidth - 2f * DerbyConstants.TrackEdgeMargin >= DerbyConstants.SkaterMinSeparation * 10f,
+                "The usable lane has room for a pack to spread out");
+        }
+
+        // ---------- 34. Pass 10: every pump is speed, pump to skate ----------
+        private static void CheckPass10Pump()
+        {
+            float cap = DerbyConstants.MaxSpeedJammer;
+            Check(DerbyConstants.PumpPushPerTap > 0f, "Every pump tap has a speed push (" + DerbyConstants.PumpPushPerTap + " ft/s)");
+            Check(DerbyConstants.PlayerPumpDrag > 0f, "Gliding bleeds speed without pumping (" + DerbyConstants.PlayerPumpDrag + " ft/s^2)");
+            Check(DerbyConstants.PlayerCoastDeceleration > 0f, "No input coast bleeds speed (" + DerbyConstants.PlayerCoastDeceleration + " ft/s^2)");
+
+            // One tap from rest moves the skater right away.
+            float speed = DerbySkatePush.Pump(0f, cap);
+            CheckNear(speed, DerbyConstants.PumpPushPerTap, 0.001f, "One pump tap from rest gives speed right away");
+
+            // Every tap adds speed, capped at top speed.
+            float prev = speed;
+            bool everyTapPushes = true;
+            int taps = 1;
+            while (speed < cap - 0.001f && taps < 100)
+            {
+                prev = speed;
+                speed = DerbySkatePush.Pump(speed, cap);
+                if (speed <= prev) everyTapPushes = false;
+                taps++;
+            }
+            Check(everyTapPushes, "Every pump tap adds speed until the cap");
+            CheckNear(speed, cap, 0.001f, "Pumping reaches the top speed cap exactly");
+            Check(taps >= 4 && taps <= 10, "Top speed takes about 7 taps from rest (got " + taps + ")");
+            CheckNear(DerbySkatePush.TapsToTopSpeed(0f, cap), taps, 0, "TapsToTopSpeed matches the tap loop");
+            CheckNear(DerbySkatePush.Pump(cap, cap), cap, 0.001f, "Pumping at the cap does not go past top speed");
+            CheckNear(DerbySkatePush.Pump(cap + 5f, cap), cap, 0.001f, "The cap is a hard top speed ceiling");
+            Check(DerbySkatePush.Pump(cap - 0.5f, cap) <= cap, "A tap near the cap stops at the cap");
+            Check(DerbySkatePush.Pump(cap * 0.5f, cap) > cap * 0.5f, "A tap at half speed raises speed immediately");
+
+            // Without pumping, holding a direction still glides down to a stop.
+            float dt = 1f / 60f;
+            float glide = cap;
+            int frames = 0;
+            while (glide > 0.001f && frames < 2000)
+            {
+                float next = DerbySkatePush.Glide(glide, DerbyConstants.PlayerPumpDrag, dt);
+                Check(next <= glide, "Gliding never adds speed");
+                glide = next;
+                frames++;
+            }
+            Check(glide <= 0.001f, "Without pumping the skater comes to a stop");
+            float stopSeconds = frames * dt;
+            Check(stopSeconds > 1f && stopSeconds < 8f, "Coasting to a stop takes a few seconds (" + stopSeconds.ToString("0.0") + " s from top speed)");
+            CheckNear(DerbySkatePush.Glide(0f, DerbyConstants.PlayerPumpDrag, dt), 0f, 0.001f, "A stopped skater stays stopped without pumping");
+
+            // One tap from rest gives a short glide, not a stop in one frame.
+            float afterTap = DerbySkatePush.Pump(0f, cap);
+            float glideTime = afterTap / DerbyConstants.PlayerPumpDrag;
+            Check(glideTime > 0.5f && glideTime < 2f, "One tap glides for about " + glideTime.ToString("0.0") + " s, which is not a chore");
         }
 
         // ---------- 28. Pass 8: per-monster animation strips and sheet fallback ----------

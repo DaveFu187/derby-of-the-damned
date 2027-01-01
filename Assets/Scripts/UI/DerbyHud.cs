@@ -66,11 +66,11 @@ namespace DerbyOfTheDamned
 
         private static readonly string[] TutorialBodies =
         {
-            "Skate around the oval counter-clockwise. The pack starts just past the white pivot line, and the pack keeps skating.\n\nYour jammer starts 30 ft behind at the gold jammer line. A jam lasts 2 minutes.\n\nThe jammer must fight through the pack. Blocking is legal to the front and sides only: no blocking to the back, no tripping, and stay in bounds.",
+            "Skate around the oval counter-clockwise. The pack starts just past the white pivot line, and the pack keeps skating.\n\nYour jammer starts behind at the gold jammer line. A jam lasts 2 minutes.\n\nThe jammer must fight through the pack. Blocking is legal to the front and sides only: no blocking to the back, no tripping, and stay in bounds.\n\nThe inside line opens into the pit. You can skate in, but you are out of bounds and slower until you come back in behind where you left.",
             "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - hold the pack. They never park: they cruise in the pack and only slow or angle in to block when the enemy jammer is close.\n\nGet past: weave through a gap, push through when you are faster, dash with Shift, and take the turbo off a turn.\n\nYou control the purple Ghastly Monsters. Tab switches skater. AI plays on Easy by default.",
             "The first time your jammer passes the whole pack, it scores nothing. That earns Lead.\n\nAfter that, each opposing blocker you pass scores 1 point. The score flashes +1 and the banner shows PASSED!\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
             "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
-"W A S D / Arrows - steer on screen. Two keys give diagonals.\nHold S - skate backwards.   Left Shift - juke dash.\nTap Space - pump for push and momentum. Full bar = sprint. Stop tapping to glide.\nThe camera stays behind your skater and swings with your facing, even when you skate backwards.\nMouse or right stick orbits for a moment, then eases back behind you. Home - reset.\nMOUSE: Left click block. Right click elbow. Middle click power.\nMouse 4 trip.   Mouse 5 whip.   Keys still work: Space / E / Q / X / 2.\nPAD: left stick steer, right stick camera. A block, B elbow, Y trip, LB power, RB whip.\nB - sub.   1 / 2 / 3 - Wall / Whip / Waterfall.   Tab - switch skater.   C - call off (Lead).\nEnter / R - restart after the jam.",
+"W A S D / Arrows - point and skate any of 360 degrees. The skater always faces where she skates.\nTAP SPACE TO PUMP. Every tap gives a speed push right away and fills the pump bar. Full bar = sprint.\nWithout pumping the skater glides to a stop. Holding a direction only steers: it does not reach top speed.\nLeft Shift - juke dash.   The camera stays behind your skater and swings as she turns.\nMouse or right stick orbits for a moment, then eases back behind you. Home - reset.\nMOUSE: Left click block. Right click elbow. Middle click power.\nMouse 4 trip.   Mouse 5 whip.   Keys still work: Space / E / Q / X / 2.\nPAD: left stick steer, right stick camera. A block, B elbow, Y trip, LB power, RB whip.\nB - sub.   1 / 2 / 3 - Wall / Whip / Waterfall.   Tab - switch skater.   C - call off (Lead).\nEnter / R - restart after the jam.",
             "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward for a 1 second burst.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
         };
 
@@ -412,7 +412,7 @@ namespace DerbyOfTheDamned
                 DrawLabel(new Rect(left + 220f, top + 78f, 220f, 56f), "Movement follows\nthe camera.", _tutorialSmall, TextDim);
 
                 float rowY = area.y + 244f;
-                DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK (PACK)  /  TAP TO PUMP SPRINT", _tutorialSmall, TextMain);
+                DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK (PACK)  /  TAP TO PUMP", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT JUKE DASH   C CALL OFF   MOUSE LOOK   HOME RESET", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 74f, area.width - 32f, 26f), "1 / 2 / 3  PLAYS", _tutorialSmall, ReadyColor);
                 DrawLabel(new Rect(area.x + 16f, rowY + 110f, area.width - 32f, 26f), "E/RC ELBOW  X/M4 TRIP  Q/MMB POWER  M5 WHIP", _tutorialSmall, new Color(1f, 0.55f, 0.45f, 1f));
@@ -705,7 +705,7 @@ namespace DerbyOfTheDamned
 
             // Sprint stamina bar: fills with each Space tap, drains during the sprint, then cools down.
             float barY = y + 138f;
-            DrawLabel(new Rect(x + 16f, barY, panelWidth - 32f, 18f), "SPRINT  -  TAP SPACE TO PUMP", _panelTitle, TextDim);
+            DrawLabel(new Rect(x + 16f, barY, panelWidth - 32f, 18f), "PUMP  -  TAP SPACE TO SKATE", _panelTitle, TextDim);
             Rect bar = new Rect(x + 16f, barY + 22f, panelWidth - 32f, 14f);
             DrawRect(bar, new Color(1f, 1f, 1f, 0.09f));
             float charge = Mathf.Clamp01(_game.SprintCharge);
@@ -775,7 +775,7 @@ namespace DerbyOfTheDamned
 
             DrawLabel(
                 new Rect(x + 8f, y + 6f, width - 16f, 26f),
-                "MOVE  W A S D / Arrows (two keys = diagonal)     BACK SKATE  hold S     DASH  Left Shift     PUMP  tap Space     SWITCH  Tab     SUB  B",
+                "MOVE  W A S D / Arrows (any of 360 degrees)     PUMP  tap Space to skate (every tap pushes)     DASH  Left Shift     SPRINT  fill the pump bar     SWITCH  Tab     SUB  B",
                 _controls,
                 TextMain);
             DrawLabel(

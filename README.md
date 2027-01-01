@@ -695,3 +695,93 @@ eases back at `CameraOrbitReturnRateDegrees` 160 deg/s. Home still resets it.
 Not viewed in Play mode: this pass was checked by compile and headless slice
 checks only. The AI flow, blocking feel, camera swing and control feel need a
 Play-mode pass by Dave.
+
+## Pass 10 update (bigger rink, open pit, forward always forward, pump to skate)
+
+- **Wider track, whole rink scaled up (x1.35).** `DerbyConstants.RinkScale = 1.35` is
+  applied to every rink dimension so everything keeps the same proportion:
+  - Straights 35 -> 47.25 ft (half `TrackHalfStraight` 23.625). Inside arc radius
+    12.5 -> 16.875 ft. Outside arc radius 32.5 -> 43.875 ft. Centerline radius
+    22.5 -> 30.375 ft. Centerline length 211.4 -> 285.4 ft.
+  - Skating lane 20 -> 27 ft wide (`TrackWidth`, half 13.5). Lane edge margin
+    1.35 ft. Lane assist band 2.43 ft (outer rail only now).
+  - Officials lane 10 -> 13.5 ft. Ref lane centre 20.25 ft. Ref vision range
+    30 -> 40.5 ft, look ahead 12.15 ft, ref speed 21.6 ft/s.
+  - Jammer line 30 -> 40.5 ft behind the pivot line. Start slots and lateral lanes
+    scaled x1.35. Wrap-around line widths scaled too.
+  - Rail lip height 2.5 -> 3.375 ft. Floor slab 240x180 -> 324x243 ft.
+    Infield pit depth 10 -> 13.5 ft. Pack cluster radius 17.82 ft, pack half
+    length 19.305 ft. Wall play leads, lane offsets and lanes scaled.
+    AI lane lists scaled x1.35.
+  - Camera distance 234 -> 315.9 ft, fit padding 3 -> 4.05 ft, zoom kept 0.78.
+  - **Penalty boxes:** there was no visible penalty box in the world before
+    (fouled skaters are hidden and restored). Two marked boxes are now built in
+    the pit, one per team, coloured with team tints, 12.15 x 7.425 ft, centres at
+    x = +/-10.8 ft, inside the pit.
+  - **Skater size vs lane:** skaters keep their size (1.6 ft wide, 4.8 ft sprite).
+    The lane is now 16.9 skater widths wide and 5.6 skater heights wide (was 12.5
+    and 4.2), so it reads wider and still looks right.
+- **The pit (infield) is enterable.** The Pass 6 "soft edge" invisible wall before
+  the inside line is gone (`DerbyWall.ClampSoftEdge` and the soft-edge nudge are
+  removed). The player's lane assist now applies only at the outer rail, so
+  steering into the pit is never deflected. A skater can skate straight over the
+  inside line. Existing rules remain: crossing puts her out of bounds and shows
+  `OUT OF BOUNDS`, slows her to 55% speed, stops a jammer scoring, and she must
+  re-enter behind her exit point or the ref calls cutting. The pit has a depth
+  limit 13.5 ft past the inside line; only the outer rail is solid.
+- **Forward is always forward.** The separate back-skate mode is removed
+  (`DerbyBackSkate`, `SkaterInput.BackSkating`, `BackSkateSpeedFactor`, the S
+  backpedal flip). The player moves any of 360 degrees in screen space; the body
+  turns to face the move direction and always skates forward along that facing.
+  Pressing S turns the skater around 180 degrees and she skates the other way.
+  The sprite no longer flips. The camera still follows the facing, so it swings
+  behind her when she turns around.
+- **Every pump is speed.** Each Space pump tap now calls `Skater.AddPumpPush()`:
+  it adds `PumpPushPerTap` 3.0 ft/s right away along the facing, capped at the
+  normal top speed (19.2 ft/s jammer, 13.0 blocker; a boost raises the cap while
+  it lasts). Every tap pushes, including taps during sprint or cooldown. A full
+  pump bar still gives the extra sprint burst, but it is no longer the only
+  reward. Taps to top speed from rest: about 7.
+- **Pump to skate.** Holding a direction now only steers: it gives no thrust.
+  Between pumps the skater glides: speed drops at `PlayerPumpDrag` 3.2 ft/s^2
+  while holding a direction, and at `PlayerCoastDeceleration` 4.2 ft/s^2 with no
+  direction held, down to a full stop. One tap from rest glides about 0.9 s.
+  Tapping about three times a second gains speed steadily, so it feels like
+  pushing on skates, not a chore. Holding a direction alone never reaches top
+  speed (it reaches no speed at all). Top speeds are unchanged.
+- **Tutorial, controls bar and HUD updated:** tutorial says pump to skate, every
+  tap pushes, holding a direction only steers, the pit is open, and the skater
+  always faces where she skates. The controls bar shows `PUMP tap Space to skate
+  (every tap pushes)` and no longer lists `BACK SKATE hold S`. The pump bar is
+  titled `PUMP - TAP SPACE TO SKATE`.
+- `DerbySliceChecks` now runs 3169 checks: scaled rink dimensions and proportion,
+  skater vs lane size, pen box fit, open pit entry (no clamp at the inside line,
+  depth limit, out-of-bounds slow, re-entry rule), forward-only 360 degree
+  movement with camera behind, every-tap pump push and hard top speed cap, glide
+  to a stop without pumping, and updated camera/ref/start checks. Compile passed
+  with zero errors. Unity batch run: **3169 passed, 0 failed**.
+
+### Pass 10: what to check in Play mode
+
+1. Track and framing: the rink should look bigger all round (27 ft lane, longer
+   oval, wider officials lane, taller rail lip, bigger floor, two coloured
+   penalty boxes in the middle). Camera should still frame the whole rink and
+   skaters should still read clearly against the wider lane.
+2. Pit: skate straight at the inside line at an angle. The skater should cross
+   into the pit with no invisible wall, show `OUT OF BOUNDS`, slow down, and
+   become unable to score. Come back over the line behind where you left; check
+   that crossing back ahead makes the ref call `CUTTING` when he sees it.
+3. Forward only: hold A, S or D. The skater should turn to face that direction
+   and skate forward. Press S from heading up the track: she should turn around
+   180 degrees and the camera should swing behind her back. No sprite flip.
+4. Pump for speed: from still, tap Space. Every tap should push speed up right
+   away; the pump bar fills and gives a sprint at full. Holding W without
+   tapping should not speed her up.
+5. Coast to stop: pump up to speed, then stop tapping. Speed should bleed off
+   and she should come to a stop, slower when holding a direction than with no
+   keys held.
+6. Controls bar and tutorial: check the new pump text and that `BACK SKATE` is
+   gone.
+
+Not viewed in Play mode: this pass was checked by compile and headless slice
+checks only.
