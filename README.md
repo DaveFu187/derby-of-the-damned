@@ -247,3 +247,54 @@ can be opened directly.
 All numbers are in `Assets/Scripts/Core/DerbyTypes.cs` under `DerbyConstants`: jam length,
 speeds, dash, block strength, pack size, play durations and cooldowns, camera size, and
 colors. Start positions and skater names are in `DerbyGame.cs`.
+
+## Pass 3 update (playtest fixes)
+
+- **Movement feel:** the controlled skater turns smoothly toward the key direction
+  (`PlayerTurnRateDegrees` 420 deg/s, `PlayerAcceleration` 15.5 ft/s^2) instead of
+  snapping, keeps a little more glide, and gets a lane-edge assist so pushing
+  across the oval at the line glides along it instead of stalling. A yellow
+  selection disc plus a heading arrow on the ground sits under the controlled
+  skater so its direction is always clear. Keys stay camera-relative.
+- **AI opponents:** enemy blockers now read the opposing jammer's lane, skate
+  into the gap in front of him, wall with the body and fire block hits; the pivot
+  leads the wall; enemy jammers attack open lanes, juke dash more, and call Whip
+  when a teammate is close. The Wall play pairs the pivot (leads) with the
+  nearest blocker.
+- **Button-mash sprint:** tap **Space** repeatedly to pump the stamina bar (about
+  10 taps fill it). A full bar starts a 1.25 s sprint (x1.42 top speed, plus a
+  burst). The bar drains during the sprint, then cools down for 1.6 s. Taps do
+  nothing while sprinting or cooling down; leftover charge decays when tapping
+  stops. Blockers still block with Space on the same tap. The bar is in the top
+  right control panel.
+- **Whip:** the jammer now gets a real burst: an immediate speed jump and a
+  ~1.1 s forward ride along his lane at x1.45 top speed, even with no key held,
+  with a gold screen flash, a trail and a procedural sound cue. The play
+  cooldown (5 s) stops Whip spam.
+- **Roster art:** `Assets/Resources/DerbyArt/dotd_roster_sheet.png` (512x640,
+  64 px cells, 8 directions, 10 rows) is imported with point filter, no
+  mipmaps, alpha cutout/uncompressed, and sliced at runtime into 64x64 sprites
+  (`DerbyArt`, 4.8 ft tall per cell). Skaters use the `SpriteBillboard`
+  (driven by `SpriteRenderer`) with the nearest of the 8 screen directions; the
+  capsules are hidden. Rows: Cryptids = ozzy (jammer), abbot (pivot), pickles,
+  jersey, chupa; Ghastly = mummy (jammer), vlad (pivot), bones, ghoul, brute.
+  Star and stripe markers stay above the sprites.
+- `DerbySliceChecks` now runs 767 checks, adding movement feel/turn/lane assist,
+  Whip boost math, sprint stamina state machine, and roster art slicing and
+  direction mapping. Batch run: 767 passed, 0 failed.
+
+### Pass 3: what to check in Play mode
+
+1. Movement: tap and hold W/A/S/D. The skater should curve smoothly toward the
+   key, keep speed along the lane line when you push into it, and the yellow
+   arrow should show the heading.
+2. Enemy AI: as jammer, enemy blockers should come at you and hit you; the
+   Cryptids jammer should attack gaps and use Whip.
+3. Sprint: tap Space repeatedly; bar fills, `SPRINT!` shows on the bar, speed
+   bursts, then the bar reads `COOLDOWN`.
+4. Whip: press 2 near a blocker; the jammer should jump forward with a trail,
+   gold flash and sound, and the speed should clearly rise for about 1 s.
+5. Art: each skater should show the right roster character and turn to the
+   nearest of 8 directions as they skate; markers stay readable above them.
+
+Not viewed in Play mode: this pass was checked by headless slice checks only.

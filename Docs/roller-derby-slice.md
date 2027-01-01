@@ -399,3 +399,34 @@ active or cooling down.
 - `Assets/Editor/DerbySliceChecks.cs` runs 360 checks (track dimensions,
   projection, start positions, camera-relative math, scoring math, camera fit,
   tutorial content) from `Derby > Run Slice Checks` or Unity batch mode.
+
+## Pass 3 update
+
+- Movement: player direct-move now turns at `PlayerTurnRateDegrees` (420 deg/s)
+  toward the camera-relative key direction, accelerates at `PlayerAcceleration`
+  (15.5 ft/s^2), glides with `PlayerCoastDeceleration`, and uses
+  `DerbyControls.LaneAssistDirection` at the lane edge. A heading arrow is added
+  to the selection visual under the controlled skater. Pure helpers in
+  `DerbyControls` (`TurnHeading`, `LaneAssistDirection`) are checked headlessly.
+- AI (`SkaterAI`): blockers pick the opposing jammer's lane, aim at a lead point
+  ahead of him (`BlockLeadBase` + speed term, pivot leads by extra feet), dash
+  when out of position, and block on contact; jammers pick the lowest-danger
+  lane, dash in gaps and when blockers are close; `DerbyGame.UpdateAutoPlayCalling`
+  lets the Cryptids jammer call Whip earlier. `FindWallPair` puts the pivot as
+  `WallA` (leader).
+- Sprint (`DerbySprint` in `DerbyTypes.cs`): Space taps add `SprintPumpPerTap`,
+  a full bar starts `SprintDuration` (1.25 s) at `SprintMaxMultiplier` (1.42)
+  with `SprintBurst`, then `SprintCooldown` (1.6 s). HUD bar in the control panel.
+  Blockers still block on the same Space press.
+- Whip (`Skater.StartWhipBurst`, `DerbyBoost`): immediate `BurstSpeed` jump, then
+  `AdvanceBurstSpeed` holds the jammer along the lane tangent at
+  `WhipTargetSpeed` (base x 1.45) for `WhipBoostSeconds` (1.1 s), with flash,
+  trail, `DerbySfx` sweep. Play cooldown (5 s) gates spam.
+- Roster art: `Assets/Resources/DerbyArt/dotd_roster_sheet.png`, imported by
+  `DerbyArtImportSettings` (point, no mips, alpha), sliced in `DerbyArt` at
+  `PixelsPerUnit = 64 / SpriteCellFeet` (4.8 ft cells). `Skater` uses a
+  `SpriteRenderer` billboard (`RefreshSpriteFrame` picks the 8-way direction from
+  facing via `DerbyArt.DirectionIndex`), capsules hidden. `SkaterNames` and
+  `SkaterSpecies` match the sheet rows.
+- `DerbySliceChecks` adds movement feel, Whip boost, sprint stamina and roster
+  art checks: 767 passed, 0 failed in Unity batch mode.

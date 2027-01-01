@@ -90,6 +90,15 @@ namespace DerbyOfTheDamned
         public const float ImpulseDecay = 4.5f;
         public const float MaxImpulseSpeed = 19.8f;
 
+        // Player direct-move feel (WASD, camera-relative). Smoother than the AI steer model:
+        // softer acceleration, a smooth turn rate, and a lane-edge assist so pushing
+        // across the oval glides along the line instead of stalling on it.
+        public const float PlayerAcceleration = 15.5f;
+        public const float PlayerTurnRateDegrees = 420f;
+        public const float PlayerCoastDeceleration = 2.6f;
+        public const float LaneAssistBand = 1.8f;
+        public const float BurstAcceleration = 70f;
+
         // Juke dash
         public const float DashSpeedBoost = 9.2f;
         public const float DashMaxMultiplier = 1.32f;
@@ -120,11 +129,11 @@ namespace DerbyOfTheDamned
         public const float WallSpringIdeal = 2.7f;
         public const float WallSpringStrength = 3.0f;
 
-        public const float WhipFlashSeconds = 0.65f;
-        public const float WhipSpeedBoost = 9.9f;
-        public const float WhipMaxMultiplier = 1.38f;
-        public const float WhipBoostSeconds = 1.05f;
-        public const float WhipImpulse = 4.4f;
+        public const float WhipFlashSeconds = 0.9f;
+        public const float WhipSpeedBoost = 10.5f;
+        public const float WhipMaxMultiplier = 1.45f;
+        public const float WhipBoostSeconds = 1.1f;
+        public const float WhipImpulse = 3.0f;
 
         public const float WaterfallDuration = 3.0f;
         public const float WaterfallFlashSeconds = 0.55f;
@@ -132,6 +141,22 @@ namespace DerbyOfTheDamned
         public const float WaterfallBackSpeed = 6.8f;
         public const float WaterfallImpulse = 13.2f;
         public const float WaterfallSlowFactor = 0.42f;
+
+        // Button-mash sprint: tap Space repeatedly to fill the stamina bar. A full bar
+        // starts a short sprint, the bar drains, then the sprint cools down.
+        public const float SprintPumpPerTap = 0.11f;
+        public const float SprintPumpDecayPerSecond = 0.5f;
+        public const float SprintPumpWindow = 0.6f;
+        public const float SprintDuration = 1.25f;
+        public const float SprintMaxMultiplier = 1.42f;
+        public const float SprintBurst = 5.5f;
+        public const float SprintCooldown = 1.6f;
+
+        // Roster art sheet: 64 px cells, 8 directions across, 10 character rows down.
+        public const float SpriteCellFeet = 4.8f;
+        public const int RosterCellPixels = 64;
+        public const int RosterColumns = 8;
+        public const int RosterRows = 10;
 
         // AI
         public const float AiPlayThinkInterval = 0.45f;
@@ -213,6 +238,131 @@ namespace DerbyOfTheDamned
                 ScreenUpFlat(cameraRotation) * Mathf.Clamp(vertical, -1f, 1f);
             direction.y = 0f;
             return direction.sqrMagnitude > 0.000001f ? direction.normalized : Vector3.zero;
+        }
+
+        /// <summary>Turn a heading toward a target heading at a fixed rate (degrees per second).</summary>
+        public static float TurnHeading(float currentDeg, float targetDeg, float turnRateDegPerSec, float dt)
+        {
+            float turn = Mathf.MoveTowardsAngle(currentDeg, targetDeg, Mathf.Max(0f, turnRateDegPerSec) * dt);
+            return Mathf.Repeat(turn + 180f, 360f) - 180f;
+        }
+
+        /// <summary>
+        /// Lane-edge assist. When the skater is at the lane edge and the desired direction
+        /// pushes outward, blend the direction along the lane tangent with a small inward
+        /// nudge, so the skater glides along the line instead of stalling against it.
+        /// </summary>
+        public static Vector3 LaneAssistDirection(Vector3 desired, Vector3 tangent, Vector3 outward, bool pushingOut)
+        {
+            if (!pushingOut) return desired;
+            float along = Mathf.Max(0f, Vector3.Dot(desired, tangent));
+            Vector3 result = tangent * Mathf.Max(along, 0.4f) - outward * 0.3f;
+            result.y = 0f;
+            return result.sqrMagnitude > 0.000001f ? result.normalized : tangent;
+        }
+    }
+
+    /// <summary>Pure speed math for bursts (Whip, sprint). Shared with the slice checks.</summary>
+    public static class DerbyBoost
+    {
+        /// <summary>Top speed a Whip burst pulls the jammer toward.</summary>
+        public static float WhipTargetSpeed(float baseMaxSpeed)
+        {
+            return baseMaxSpeed * DerbyConstants.WhipMaxMultiplier;
+        }
+
+        /// <summary>Immediate speed after a burst: current speed plus the kick, capped at the boosted top speed.</summary>
+        public static float BurstSpeed(float currentSpeed, float baseMaxSpeed, float immediateBoost, float maxMultiplier)
+        {
+            float cap = baseMaxSpeed * Mathf.Max(1f, maxMultiplier);
+            return Mathf.Min(cap, Mathf.Max(0f, currentSpeed) + immediateBoost);
+        }
+
+        /// <summary>During a burst, pull the speed toward the boosted target quickly.</summary>
+        public static float AdvanceBurstSpeed(float currentSpeed, float targetSpeed, float dt)
+        {
+            return Mathf.MoveTowards(currentSpeed, targetSpeed, DerbyConstants.BurstAcceleration * dt);
+        }
+
+        /// <summary>After a burst ends, ease the speed back to the normal top speed.</summary>
+        public static float EaseAfterBurst(float currentSpeed, float normalMaxSpeed, float dt)
+        {
+            if (currentSpeed <= normalMaxSpeed) return currentSpeed;
+            return Mathf.MoveTowards(currentSpeed, normalMaxSpeed, DerbyConstants.BrakeDeceleration * 0.55f * dt);
+        }
+    }
+
+    /// <summary>
+    /// Button-mash sprint state. Taps fill the bar, a full bar starts a short sprint,
+    /// the bar drains during the sprint, then the sprint cools down.
+    /// </summary>
+    public sealed class DerbySprint
+    {
+        public float Charge;        // 0..1 stamina bar
+        public float BoostLeft;     // seconds of sprint left
+        public float CooldownLeft;  // seconds until taps count again
+        public float SinceTap;      // seconds since the last accepted tap
+        public bool LastPumpAccepted;
+
+        public bool IsBoosting { get { return BoostLeft > 0f; } }
+        public bool IsCoolingDown { get { return CooldownLeft > 0f; } }
+        public bool IsFull { get { return Charge >= 0.999f; } }
+
+        public void Reset()
+        {
+            Charge = 0f;
+            BoostLeft = 0f;
+            CooldownLeft = 0f;
+            SinceTap = 0f;
+            LastPumpAccepted = false;
+        }
+
+        /// <summary>Register one tap. Returns true on the tap that fills the bar and starts a sprint.</summary>
+        public bool Pump()
+        {
+            LastPumpAccepted = false;
+            if (IsBoosting || IsCoolingDown) return false;
+            LastPumpAccepted = true;
+            Charge = Mathf.Min(1f, Charge + DerbyConstants.SprintPumpPerTap);
+            SinceTap = 0f;
+            if (Charge >= 1f)
+            {
+                BoostLeft = DerbyConstants.SprintDuration;
+                return true;
+            }
+            return false;
+        }
+
+        public void Tick(float dt)
+        {
+            if (dt <= 0f) return;
+
+            if (BoostLeft > 0f)
+            {
+                BoostLeft = Mathf.Max(0f, BoostLeft - dt);
+                Charge = Mathf.Clamp01(BoostLeft / DerbyConstants.SprintDuration);
+                if (BoostLeft <= 0f)
+                {
+                    Charge = 0f;
+                    CooldownLeft = DerbyConstants.SprintCooldown;
+                }
+                return;
+            }
+
+            if (CooldownLeft > 0f)
+            {
+                CooldownLeft = Mathf.Max(0f, CooldownLeft - dt);
+                return;
+            }
+
+            if (Charge > 0f)
+            {
+                SinceTap += dt;
+                if (SinceTap > DerbyConstants.SprintPumpWindow)
+                {
+                    Charge = Mathf.Max(0f, Charge - DerbyConstants.SprintPumpDecayPerSecond * dt);
+                }
+            }
         }
     }
 

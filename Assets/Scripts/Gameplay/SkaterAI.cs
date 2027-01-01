@@ -4,8 +4,9 @@ namespace DerbyOfTheDamned
 {
     /// <summary>
     /// Stateless AI that produces the same SkaterInput the player produces.
-    /// Jammers pick a gap, blockers and the pivot form a wall, and assigned
-    /// play tasks (Wall, Whip, Waterfall) override the normal role.
+    /// Jammers attack gaps and dash, blockers pick the opposing jammer's lane and skate
+    /// into the gap in front of him to wall and hit, the pivot leads the wall, and
+    /// assigned play tasks (Wall, Whip, Waterfall) override the normal role.
     /// All distances are in feet (WFTDA flat track scale).
     /// </summary>
     public static class SkaterAI
@@ -14,6 +15,14 @@ namespace DerbyOfTheDamned
         private static readonly float[] JammerLanes = { -4.2f, -2.1f, 0f, 2.1f, 4.2f };
         private static readonly float[] WallLaneOffsets = { -3.2f, -1.1f, 1.1f, 3.2f };
         private static readonly float[] DefenseLanes = { -4.2f, -2.4f, -0.7f, 0.9f };
+
+        // Wall lanes around the opposing jammer's lane, per formation slot (0 = pivot, 1..3 = blockers).
+        private static readonly float[] BlockLaneOffsets = { 0f, -1.8f, 1.8f, 0f };
+        // How much further ahead of the jammer each defender sets up. The pivot leads.
+        private static readonly float[] BlockLeadExtra = { 1.3f, 0f, 0f, -1.7f };
+
+        private const float BlockLeadBase = 3.3f;
+        private const float BlockLeadPerSpeed = 0.16f;
 
         public static SkaterInput Think(DerbyGame game, DerbyTrack track, Skater skater)
         {
@@ -106,17 +115,17 @@ namespace DerbyOfTheDamned
                     Skater blocker = game.GetSkater(opposingTeam, slot);
                     if (blocker == null) continue;
                     float ds = blocker.UnwrappedS - skater.UnwrappedS;
-                    if (ds < -0.9f || ds > 12f) continue;
+                    if (ds < -0.9f || ds > 14f) continue;
 
                     float lateralGap = Mathf.Abs(blocker.Lateral - lane);
-                    if (lateralGap < 1.9f)
+                    if (lateralGap < 2.1f)
                     {
-                        danger += (1f - Mathf.Clamp01(ds / 12f)) * (1f - lateralGap / 2.2f) + 0.35f;
+                        danger += (1f - Mathf.Clamp01(ds / 14f)) * (1f - lateralGap / 2.4f) + 0.35f;
                     }
                 }
 
-                // Prefer the inside line a little, and do not change lanes for small gains.
-                float cost = danger - lane * 0.014f + Mathf.Abs(lane - skater.Lateral) * 0.055f;
+                // Prefer the inside line a little, and commit to a gap when one is clearly open.
+                float cost = danger - lane * 0.014f + Mathf.Abs(lane - skater.Lateral) * 0.04f;
                 if (cost < bestCost)
                 {
                     bestCost = cost;
@@ -124,27 +133,31 @@ namespace DerbyOfTheDamned
                 }
             }
 
-            float steerOffset = Mathf.Atan2(bestLane - skater.Lateral, 3.5f) * Mathf.Rad2Deg;
-            steerOffset = Mathf.Clamp(steerOffset, -55f, 55f);
+            float steerOffset = Mathf.Atan2(bestLane - skater.Lateral, 3.0f) * Mathf.Rad2Deg;
+            steerOffset = Mathf.Clamp(steerOffset, -60f, 60f);
             SkaterInput input = BuildSteer(skater, tangent + steerOffset, 1f);
 
-            // Dash when a blocker is close and in the way.
+            // Dash when a blocker is close and in the way, or dash down an open gap.
             bool blockerClose = false;
             for (int slot = 1; slot <= 4; slot++)
             {
                 Skater blocker = game.GetSkater(opposingTeam, slot);
                 if (blocker == null) continue;
                 float ds = blocker.UnwrappedS - skater.UnwrappedS;
-                if (ds > 0.45f && ds < 7.5f && Mathf.Abs(blocker.Lateral - skater.Lateral) < 2.1f)
+                if (ds > 0.45f && ds < 8.5f && Mathf.Abs(blocker.Lateral - skater.Lateral) < 2.1f)
                 {
                     blockerClose = true;
                     break;
                 }
             }
 
-            if (blockerClose && skater.Speed > 6.5f && skater.DashCooldown <= 0f && !skater.IsBoosted)
+            if (skater.DashCooldown <= 0f && !skater.IsBoosted)
             {
-                input.DashPressed = true;
+                if ((blockerClose && skater.Speed > 6.5f) ||
+                    (!blockerClose && skater.Speed > 13f && game.IsInPack(skater)))
+                {
+                    input.DashPressed = true;
+                }
             }
 
             return input;
@@ -155,28 +168,46 @@ namespace DerbyOfTheDamned
             TeamId opposingTeam = Other(skater.Team);
             Skater opposingJammer = game.GetJammer(opposingTeam);
             SkaterInput input;
+            int formation = Mathf.Clamp(skater.FormationSlot, 0, 3);
 
             if (!game.IsInPack(skater))
             {
                 // Out of the engagement zone: rejoin the pack instead of chasing the play.
-                float lane = Mathf.Clamp(WallLaneOffsets[skater.FormationSlot], -LateralLimit, LateralLimit);
-                input = SeekTrackPoint(track, skater, game.PackCenterUnwrapped, lane, 6.6f, true);
+                float lane = Mathf.Clamp(WallLaneOffsets[formation], -LateralLimit, LateralLimit);
+                input = SeekTrackPoint(track, skater, game.PackCenterUnwrapped, lane, 5.5f, true);
             }
             else if (opposingJammer != null)
             {
-                // Defensive wall: four blockers and the pivot line up across the inside
-                // lanes about 4.5 ft in front of the opposing jammer. The outside
-                // line stays open, so a jammer who reads the wall can skate around it.
-                float lane = Mathf.Clamp(DefenseLanes[skater.FormationSlot], -LateralLimit, LateralLimit);
-                float rowOffset = (skater.FormationSlot == 0 || skater.FormationSlot == 3) ? 0.8f : 0f;
-                float targetS = opposingJammer.UnwrappedS + 4.4f + rowOffset;
-                // Hold the wall at cruising speed. Do not chase a jammer who has broken
-                // through; that lets a fast jammer lap the pack and score.
-                input = SeekTrackPoint(track, skater, targetS, lane, 7.0f, false);
+                float ds = opposingJammer.UnwrappedS - skater.UnwrappedS; // > 0: jammer ahead of blocker
+                bool jammerNear = ds > -11f && ds < 11f;
+                float lead = BlockLeadBase + Mathf.Max(0f, opposingJammer.Speed) * BlockLeadPerSpeed;
+
+                if (jammerNear)
+                {
+                    // Attack the jammer: pick the lane he is in, skate into the gap in front
+                    // of him, then wall him with the body and hit with the block.
+                    float lane = Mathf.Clamp(
+                        opposingJammer.Lateral + BlockLaneOffsets[formation],
+                        -LateralLimit,
+                        LateralLimit);
+                    float targetS = opposingJammer.UnwrappedS + lead + BlockLeadExtra[formation];
+                    bool allowDash = ds > 2.5f || Mathf.Abs(lane - skater.Lateral) > 2.4f;
+                    input = SeekTrackPoint(track, skater, targetS, lane, 3.5f, allowDash);
+                }
+                else
+                {
+                    // Jammer is far away: hold a wall in front of him, kept near the pack.
+                    float lane = Mathf.Clamp(DefenseLanes[formation], -LateralLimit, LateralLimit);
+                    float targetS = opposingJammer.UnwrappedS + lead + BlockLeadExtra[formation];
+                    float cap = game.PackCenterUnwrapped + 7f;
+                    float floor = game.PackCenterUnwrapped - 7f;
+                    targetS = Mathf.Clamp(targetS, floor, cap);
+                    input = SeekTrackPoint(track, skater, targetS, lane, 8.0f, false);
+                }
             }
             else
             {
-                float lane = Mathf.Clamp(DefenseLanes[skater.FormationSlot], -LateralLimit, LateralLimit);
+                float lane = Mathf.Clamp(DefenseLanes[formation], -LateralLimit, LateralLimit);
                 input = SeekTrackPoint(track, skater, skater.UnwrappedS + 4.4f, lane, 7.0f, false);
             }
 
@@ -193,14 +224,15 @@ namespace DerbyOfTheDamned
                 opposingJammer.Lateral,
                 -DerbyConstants.WallLaneCenterLimit,
                 DerbyConstants.WallLaneCenterLimit);
-            bool isFirst = skater == play.WallA;
+            bool isPivot = skater == play.WallA;
             float lane = Mathf.Clamp(
-                center + (isFirst ? -DerbyConstants.WallLaneHalfSeparation : DerbyConstants.WallLaneHalfSeparation),
+                center + (isPivot ? -DerbyConstants.WallLaneHalfSeparation : DerbyConstants.WallLaneHalfSeparation),
                 -LateralLimit,
                 LateralLimit);
-            float targetS = opposingJammer.UnwrappedS + DerbyConstants.WallLead;
+            // The pivot leads the wall a little; his partner closes the other half of the lane.
+            float targetS = opposingJammer.UnwrappedS + DerbyConstants.WallLead + (isPivot ? 0.9f : 0f);
 
-            SkaterInput input = SeekTrackPoint(track, skater, targetS, lane, 7.0f, true);
+            SkaterInput input = SeekTrackPoint(track, skater, targetS, lane, 5.5f, true);
             AddBlockIfPossible(game, skater, ref input);
             return input;
         }

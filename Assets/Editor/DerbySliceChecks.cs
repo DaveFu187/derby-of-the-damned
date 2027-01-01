@@ -58,6 +58,10 @@ namespace DerbyOfTheDamned.EditorTools
             CheckScoringMath();
             CheckCameraFit();
             CheckTutorialContent();
+            CheckMovementFeel();
+            CheckWhipBoost();
+            CheckSprintStamina();
+            CheckRosterArt();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -421,6 +425,241 @@ namespace DerbyOfTheDamned.EditorTools
         {
             Check(DerbyConstants.TutorialStepCount == 6, "Tutorial has 6 steps (a to f)");
             Check(!string.IsNullOrEmpty(DerbyConstants.TutorialSeenKey), "Tutorial save flag has a key");
+        }
+
+        // ---------- 8. Player movement feel ----------
+        private static void CheckMovementFeel()
+        {
+            float turnRate = DerbyConstants.PlayerTurnRateDegrees;
+            Check(turnRate >= 300f, "Player turn rate is wide and responsive (" + turnRate + " deg/s)");
+            Check(DerbyConstants.PlayerAcceleration > 5f && DerbyConstants.PlayerAcceleration < 23.1f,
+                "Player acceleration is softer than the old snap (" + DerbyConstants.PlayerAcceleration + ")");
+            Check(DerbyConstants.PlayerCoastDeceleration < DerbyConstants.CoastDeceleration,
+                "Player keeps more glide when keys are released");
+
+            // Heading turns smoothly toward the key direction instead of snapping.
+            float dt = 1f / 60f;
+            float heading = DerbyControls.TurnHeading(0f, 90f, turnRate, dt);
+            Check(heading > 0f && heading < 90f, "Player heading turns smoothly, not instantly (got " + heading + ")");
+            CheckNear(heading, turnRate * dt, 0.01f, "Turn step matches the turn rate");
+
+            // A 90 degree turn finishes in a fraction of a second.
+            int frames = 0;
+            while (Mathf.Abs(Mathf.DeltaAngle(heading, 90f)) > 0.1f && frames < 600)
+            {
+                heading = DerbyControls.TurnHeading(heading, 90f, turnRate, dt);
+                frames++;
+            }
+            Check(frames > 0 && frames < 30, "A 90 degree turn completes in under half a second (" + frames + " frames)");
+            CheckNear(heading, 90f, 0.1f, "Turn reaches the target heading");
+
+            // Turning the long way wraps cleanly across the 180 degree seam.
+            float wrapped = DerbyControls.TurnHeading(170f, -170f, turnRate, dt);
+            Check(Mathf.Abs(Mathf.DeltaAngle(wrapped, 170f)) < turnRate * dt + 0.01f, "Turn takes the short way across the seam");
+            Check(wrapped > 170f || wrapped < -170f, "Turn crosses 180 degrees the short way (got " + wrapped + ")");
+
+            // Lane-edge assist: pushing across the lane at the edge glides along it.
+            Vector3 tangent = new Vector3(1f, 0f, 0f);
+            Vector3 outward = new Vector3(0f, 0f, -1f);
+            Vector3 sideways = new Vector3(0.2f, 0f, -0.98f).normalized;
+            Vector3 assisted = DerbyControls.LaneAssistDirection(sideways, tangent, outward, true);
+            CheckNear(assisted.magnitude, 1f, 0.001f, "Lane assist direction is unit length");
+            Check(assisted.x > 0.65f, "Lane assist turns a sideways push along the lane (x=" + assisted.x + ")");
+            Check(Vector3.Dot(assisted, outward) < 0f, "Lane assist nudges back inside the lane");
+            Check(DerbyControls.LaneAssistDirection(sideways, tangent, outward, false) == sideways,
+                "Lane assist does nothing away from the edge");
+
+            // Lane assist works in the other lane direction too.
+            Vector3 other = DerbyControls.LaneAssistDirection(new Vector3(-0.2f, 0f, -0.98f).normalized, -tangent, outward, true);
+            Check(other.x < -0.65f, "Lane assist follows the travel direction on the other side");
+        }
+
+        // ---------- 9. Whip boost ----------
+        private static void CheckWhipBoost()
+        {
+            float baseMax = DerbyConstants.MaxSpeedJammer;
+            float cap = DerbyBoost.WhipTargetSpeed(baseMax);
+
+            Check(DerbyConstants.WhipMaxMultiplier >= 1.3f, "Whip raises the jammer speed cap by a clear margin (x" + DerbyConstants.WhipMaxMultiplier + ")");
+            Check(DerbyConstants.WhipBoostSeconds >= 0.85f && DerbyConstants.WhipBoostSeconds <= 1.25f,
+                "Whip burst lasts about 1 second (" + DerbyConstants.WhipBoostSeconds + " s)");
+            CheckNear(cap, baseMax * DerbyConstants.WhipMaxMultiplier, 0.001f, "Whip target speed is base max times the multiplier");
+            Check(cap > baseMax * 1.3f, "Whip target speed is well above normal jammer top speed (" + cap + " vs " + baseMax + ")");
+
+            // The immediate kick from a normal skating speed.
+            float startSpeed = baseMax * 0.7f;
+            float kicked = DerbyBoost.BurstSpeed(startSpeed, baseMax, DerbyConstants.WhipSpeedBoost, DerbyConstants.WhipMaxMultiplier);
+            Check(kicked > startSpeed + 5f, "Whip gives an immediate speed jump (" + startSpeed + " -> " + kicked + ")");
+            Check(kicked <= cap + 0.001f, "Whip kick stays under the boosted cap");
+
+            // The speed keeps rising after the Whip and reaches the boosted cap.
+            float dt = 1f / 60f;
+            float speed = kicked;
+            float elapsed = 0f;
+            while (elapsed < DerbyConstants.WhipBoostSeconds)
+            {
+                speed = DerbyBoost.AdvanceBurstSpeed(speed, cap, dt);
+                elapsed += dt;
+            }
+            Check(speed > kicked, "Jammer speed keeps rising after Whip (" + kicked + " -> " + speed + ")");
+            Check(speed > baseMax * 1.3f, "Jammer speed after Whip is far above normal top speed (" + speed + ")");
+            CheckNear(speed, cap, 0.5f, "Whip reaches the boosted cap within its duration");
+
+            // From a standing start, a Whip still launches the jammer.
+            float standing = DerbyBoost.BurstSpeed(0f, baseMax, DerbyConstants.WhipSpeedBoost, DerbyConstants.WhipMaxMultiplier);
+            Check(standing >= DerbyConstants.WhipSpeedBoost - 0.001f, "Whip works from a standing start (" + standing + ")");
+
+            // After the burst, speed eases back to normal.
+            float eased = speed;
+            for (int i = 0; i < 60; i++) eased = DerbyBoost.EaseAfterBurst(eased, baseMax, dt);
+            Check(eased <= baseMax + 0.01f, "Speed eases back to normal after the Whip ends (" + eased + ")");
+            Check(eased < speed, "Speed drops after the Whip ends");
+
+            // Whip cannot be spammed: the play cooldown gates every play, including Whip.
+            Check(DerbyConstants.PlayCooldown >= 3f, "Play cooldown caps Whip spam (" + DerbyConstants.PlayCooldown + " s)");
+            Check(DerbyConstants.WhipFlashSeconds <= DerbyConstants.WhipBoostSeconds + 0.001f,
+                "Whip tether flash does not outlast the boost");
+
+            // The lane direction used for the burst is a unit vector along the track.
+            DerbyTrack track = new DerbyTrack();
+            CheckNear(track.TangentAt(0f).magnitude, 1f, 0.001f, "Whip lane direction is unit length");
+        }
+
+        // ---------- 10. Sprint stamina ----------
+        private static void CheckSprintStamina()
+        {
+            Check(DerbyConstants.SprintPumpPerTap > 0f && DerbyConstants.SprintPumpPerTap < 0.5f,
+                "One Space tap fills a small part of the stamina bar");
+            Check(DerbyConstants.SprintMaxMultiplier > 1.2f, "Sprint raises the speed cap (x" + DerbyConstants.SprintMaxMultiplier + ")");
+            Check(DerbyConstants.SprintDuration >= 0.8f && DerbyConstants.SprintDuration <= 1.6f,
+                "Sprint is a short burst (" + DerbyConstants.SprintDuration + " s)");
+            Check(DerbyConstants.SprintCooldown >= 1f, "Sprint has a cooldown (" + DerbyConstants.SprintCooldown + " s)");
+
+            DerbySprint sprint = new DerbySprint();
+            Check(!sprint.IsBoosting && !sprint.IsCoolingDown && sprint.Charge == 0f, "Sprint starts empty");
+
+            bool triggered = sprint.Pump();
+            Check(!triggered, "One tap does not start a sprint");
+            Check(sprint.Charge > 0f && sprint.Charge < 1f, "One tap fills part of the stamina bar (" + sprint.Charge + ")");
+            Check(sprint.LastPumpAccepted, "A tap on an empty bar is accepted");
+
+            int taps = 1;
+            while (!sprint.IsBoosting && taps < 100)
+            {
+                if (sprint.Pump()) break;
+                taps++;
+            }
+            Check(sprint.IsBoosting, "Repeated taps fill the bar and start a sprint");
+            Check(taps >= 5 && taps <= 15, "Sprint needs a quick mash of about 9 to 10 taps (got " + taps + ")");
+
+            // Taps during the sprint do not stack, and the bar drains.
+            float fullCharge = sprint.Charge;
+            Check(fullCharge >= 0.999f, "Bar is full when the sprint starts");
+            bool stacked = sprint.Pump();
+            Check(!stacked && !sprint.LastPumpAccepted, "Taps during a sprint do not stack");
+            sprint.Tick(DerbyConstants.SprintDuration * 0.5f);
+            Check(sprint.IsBoosting, "Sprint is still active halfway through");
+            Check(sprint.Charge < fullCharge && sprint.Charge > 0f, "Bar drains while sprinting (" + sprint.Charge + ")");
+
+            // Sprint ends and enters cooldown.
+            sprint.Tick(DerbyConstants.SprintDuration);
+            Check(!sprint.IsBoosting, "Sprint ends after its short duration");
+            Check(sprint.IsCoolingDown, "Sprint enters cooldown after the boost");
+            Check(sprint.Charge <= 0.001f, "Bar is empty after the sprint");
+
+            sprint.Pump();
+            Check(!sprint.LastPumpAccepted && sprint.Charge <= 0.001f, "Taps during cooldown do not charge the bar");
+            Check(!sprint.IsBoosting, "Taps during cooldown do not start a sprint");
+
+            sprint.Tick(DerbyConstants.SprintCooldown + 0.1f);
+            Check(!sprint.IsCoolingDown, "Cooldown ends after the cooldown time");
+            sprint.Pump();
+            Check(sprint.Charge > 0f, "Bar fills again after cooldown");
+
+            // Unused charge decays when tapping stops.
+            float before = sprint.Charge;
+            sprint.Tick(DerbyConstants.SprintPumpWindow + 0.5f);
+            Check(sprint.Charge < before, "Unused stamina decays when tapping stops (" + before + " -> " + sprint.Charge + ")");
+
+            // Reset clears everything.
+            sprint.Pump();
+            sprint.Reset();
+            Check(sprint.Charge == 0f && !sprint.IsBoosting && !sprint.IsCoolingDown, "Sprint reset clears the bar and timers");
+
+            // The sprint burst raises speed.
+            float baseMax = DerbyConstants.MaxSpeedBlocker;
+            float sped = DerbyBoost.BurstSpeed(baseMax * 0.6f, baseMax, DerbyConstants.SprintBurst, DerbyConstants.SprintMaxMultiplier);
+            Check(sped > baseMax * 0.6f + 3f, "Sprint burst raises the skater speed (" + sped + ")");
+        }
+
+        // ---------- 11. Roster sprite sheet ----------
+        private static void CheckRosterArt()
+        {
+            Check(DerbyArt.SheetAvailable, "Roster sheet loads from Resources/" + DerbyArt.ResourcePath);
+            Texture2D sheet = DerbyArt.Sheet;
+            if (sheet == null) return;
+
+            Check(sheet.width == 512 && sheet.height == 640, "Roster sheet is 512 x 640 (got " + sheet.width + " x " + sheet.height + ")");
+            Check(sheet.filterMode == FilterMode.Point, "Roster sheet uses point filter");
+            Check(sheet.mipmapCount <= 1, "Roster sheet has no mipmaps");
+
+            float cellFeet = DerbyConstants.RosterCellPixels / DerbyArt.PixelsPerUnit;
+            Check(cellFeet >= 4.5f && cellFeet <= 5f, "A 64 px cell is about 4.5 to 5 ft tall (" + cellFeet + ") ft");
+
+            // Row mapping: Cryptids ozzy/abbot/pickles/jersey/chupa, Ghastly mummy/vlad/bones/ghoul/brute.
+            Check(DerbyArt.RowFor(TeamId.Cryptids, 0) == 0, "Cryptids jammer uses ozzy (row 0)");
+            Check(DerbyArt.RowFor(TeamId.Cryptids, 1) == 1, "Cryptids pivot uses abbot (row 1)");
+            Check(DerbyArt.RowFor(TeamId.Cryptids, 2) == 2, "Cryptids blocker 1 uses pickles (row 2)");
+            Check(DerbyArt.RowFor(TeamId.Cryptids, 3) == 3, "Cryptids blocker 2 uses jersey (row 3)");
+            Check(DerbyArt.RowFor(TeamId.Cryptids, 4) == 4, "Cryptids blocker 3 uses chupa (row 4)");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, 0) == 5, "Ghastly jammer uses mummy (row 5)");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, 1) == 7, "Ghastly pivot uses vlad (row 7)");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, 2) == 6, "Ghastly blocker 1 uses bones (row 6)");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, 3) == 8, "Ghastly blocker 2 uses ghoul (row 8)");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, 4) == 9, "Ghastly blocker 3 uses brute (row 9)");
+
+            // All ten roster rows are used once.
+            bool[] usedRows = new bool[10];
+            for (int t = 0; t < 2; t++)
+            {
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    int row = DerbyArt.RowFor((TeamId)t, slot);
+                    Check(row >= 0 && row < 10 && !usedRows[row], "Row " + row + " is used by exactly one skater");
+                    if (row >= 0 && row < 10) usedRows[row] = true;
+                }
+            }
+
+            // Every row and every direction slices into a 64 px sprite sized about 4.8 ft.
+            for (int row = 0; row < DerbyConstants.RosterRows; row++)
+            {
+                for (int dir = 0; dir < DerbyConstants.RosterColumns; dir++)
+                {
+                    Sprite sprite = DerbyArt.GetSprite(row, dir);
+                    Check(sprite != null, "Sprite exists r" + row + " d" + dir);
+                    if (sprite == null) continue;
+                    CheckNear(sprite.rect.width, 64f, 0.01f, "Sprite width is 64 px r" + row + " d" + dir);
+                    CheckNear(sprite.rect.height, 64f, 0.01f, "Sprite height is 64 px r" + row + " d" + dir);
+                    CheckNear(sprite.bounds.size.y, cellFeet, 0.01f, "Sprite is " + cellFeet + " ft tall r" + row + " d" + dir);
+                }
+            }
+
+            // Row 0 (ozzy) must come from the top strip of the sheet.
+            Sprite ozzy = DerbyArt.GetSprite(0, 0);
+            Check(ozzy != null && Mathf.Abs(ozzy.rect.y - 576f) < 0.01f, "Top sheet row (ozzy) maps to the top of the texture");
+
+            // 8 direction picker: clockwise from south on screen, seen through the scene camera.
+            Quaternion rotation = Quaternion.Euler(DerbyConstants.CameraPitchDegrees, DerbyConstants.CameraYawDegrees, 0f);
+            Vector3 up = DerbyControls.ScreenUpFlat(rotation);
+            Vector3 right = DerbyControls.ScreenRightFlat(rotation);
+            Check(DerbyArt.DirectionIndex(up, rotation) == 4, "Facing screen up picks north (4)");
+            Check(DerbyArt.DirectionIndex(right, rotation) == 2, "Facing screen right picks east (2)");
+            Check(DerbyArt.DirectionIndex(-up, rotation) == 0, "Facing screen down picks south (0)");
+            Check(DerbyArt.DirectionIndex(-right, rotation) == 6, "Facing screen left picks west (6)");
+            Check(DerbyArt.DirectionIndex((up + right).normalized, rotation) == 3, "Facing up-right picks north-east (3)");
+            Check(DerbyArt.DirectionIndex((right - up).normalized, rotation) == 1, "Facing down-right picks south-east (1)");
+            Check(DerbyArt.DirectionIndex((-right + up).normalized, rotation) == 5, "Facing up-left picks north-west (5)");
+            Check(DerbyArt.DirectionIndex((-right - up).normalized, rotation) == 7, "Facing down-left picks south-west (7)");
         }
     }
 }

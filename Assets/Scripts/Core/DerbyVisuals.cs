@@ -31,6 +31,23 @@ namespace DerbyOfTheDamned
             return material;
         }
 
+        public static Material CreateSpriteMaterial(string name)
+        {
+            return CreateSpriteMaterial(name, Color.white);
+        }
+
+        /// <summary>Unlit sprite material for billboards and trails. Alpha from the texture.</summary>
+        public static Material CreateSpriteMaterial(string name, Color color)
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader == null) shader = Shader.Find("Unlit/Transparent Cutout");
+            if (shader == null) shader = Shader.Find("Unlit/Color");
+            Material material = new Material(shader);
+            material.name = name;
+            material.color = color;
+            return material;
+        }
+
         public static GameObject CreatePrimitive(
             PrimitiveType type,
             string name,

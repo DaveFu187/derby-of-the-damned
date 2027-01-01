@@ -26,16 +26,17 @@ namespace DerbyOfTheDamned
             public Color Color;
         }
 
+        // Names follow the roster sheet rows. Slot order: jammer, pivot, blockers 1-3.
         private static readonly string[][] SkaterNames =
         {
-            new[] { "Frankie", "Vladia", "Gus", "Gill", "Wisp" },
-            new[] { "Ozzy", "Pickles", "Abbot", "Chip", "Jersey" }
+            new[] { "Mummy", "Vlad", "Bones", "Ghoul", "Brute" },
+            new[] { "Ozzy", "Abbot", "Pickles", "Jersey", "Chupa" }
         };
 
         private static readonly string[][] SkaterSpecies =
         {
-            new[] { "Frankenstein's monster", "vampire", "mummy", "gill-man", "ghost" },
-            new[] { "werewolf", "mothman", "bigfoot", "chupacabra", "Jersey Devil" }
+            new[] { "mummy", "vampire", "skeleton", "ghoul", "brute" },
+            new[] { "werewolf", "bigfoot", "mothman", "Jersey Devil", "chupacabra" }
         };
 
         // Start slots per team, indexed [team, teamSlot]. Slot 0 jammer, 1 pivot, 2-4 blockers.
@@ -79,6 +80,9 @@ namespace DerbyOfTheDamned
         private float _noLeadWarnTimer;
         private float _aiPlayTimer;
         private int _aiPreJamCursor;
+
+        // Button-mash sprint for the player-controlled skater.
+        private readonly DerbySprint _sprint = new DerbySprint();
 
         // Tutorial overlay
         private bool _tutorialOpen;
@@ -155,6 +159,12 @@ namespace DerbyOfTheDamned
         {
             return _trackers[(int)team].Trip;
         }
+
+        // ---------- Sprint (HUD reads these) ----------
+        public float SprintCharge { get { return _sprint.Charge; } }
+        public bool SprintActive { get { return _sprint.IsBoosting; } }
+        public bool SprintCoolingDown { get { return _sprint.IsCoolingDown; } }
+        public bool SprintReady { get { return _sprint.IsFull; } }
 
         // ---------- Tutorial ----------
         public bool TutorialOpen { get { return _tutorialOpen; } }
@@ -443,6 +453,7 @@ namespace DerbyOfTheDamned
             _currentBanner = string.Empty;
             _currentBannerColor = Color.white;
             _bannerTimer = 0f;
+            _sprint.Reset();
 
             for (int t = 0; t < 2; t++)
             {
@@ -610,6 +621,7 @@ namespace DerbyOfTheDamned
             HandleTabSwitch();
             HandleAutoSwitch(dt);
             HandlePlayKeys();
+            _sprint.Tick(dt);
             if (Input.GetKeyDown(KeyCode.Q)) TryPlayerCallOff();
             if (_state != JamState.Jam) return;
 
@@ -674,7 +686,27 @@ namespace DerbyOfTheDamned
             input.DashPressed = Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
             input.BlockPressed = Input.GetKeyDown(KeyCode.Space);
             input.AllowReverse = false;
+
+            // Tap Space to pump the skates. A full stamina bar starts a short sprint.
+            // Blockers still block with Space on the same tap.
+            if (input.BlockPressed) HandleSprintPump();
             return input;
+        }
+
+        private void HandleSprintPump()
+        {
+            Skater controlled = ControlledSkater;
+            if (controlled == null) return;
+            if (_sprint.Pump())
+            {
+                controlled.AddSprintBurst();
+                DerbySfx.PlaySprint(controlled.GroundPosition);
+                AddBanner("SPRINT!", DerbyConstants.SelectionColor);
+            }
+            else if (_sprint.LastPumpAccepted)
+            {
+                DerbySfx.PlayPump(controlled.GroundPosition);
+            }
         }
 
         // ---------- Control switching ----------
@@ -1100,12 +1132,12 @@ namespace DerbyOfTheDamned
         {
             if (play == PlayType.Wall)
             {
-                Skater[] pair = FindNearestNonJammers(team, 2, true);
+                Skater[] pair = FindWallPair(team);
                 if (pair == null || pair.Length < 2) return false;
 
                 state.Active = PlayType.Wall;
                 state.ActiveTimeLeft = DerbyConstants.WallDuration;
-                state.WallA = pair[0];
+                state.WallA = pair[0]; // pivot leads the wall
                 state.WallB = pair[1];
                 return true;
             }
@@ -1144,32 +1176,59 @@ namespace DerbyOfTheDamned
             return false;
         }
 
-        /// <summary>Non-jammer teammates, excluding the player-controlled skater when asked.</summary>
-        private Skater[] FindNearestNonJammers(TeamId team, int count, bool excludeControlled)
+        /// <summary>
+        /// The Wall play pairs the pivot with the nearest available blocker. The pivot
+        /// leads the wall (WallA); the blocker fills the other half of the lane (WallB).
+        /// The player-controlled skater is skipped when possible so the AI can run the wall.
+        /// </summary>
+        private Skater[] FindWallPair(TeamId team)
         {
-            List<Skater> candidates = new List<Skater>();
             Skater reference = GetJammer(Other(team));
             float referenceS = reference != null ? reference.UnwrappedS : PackCenterUnwrapped;
+            bool excludeControlled = team == PlayerTeam;
 
+            Skater pivot = _teamSkaters[(int)team][1];
+            if (excludeControlled && pivot == ControlledSkater) pivot = null;
+
+            Skater partner = null;
+            float bestDistance = float.MaxValue;
             for (int slot = 1; slot < 5; slot++)
             {
                 Skater mate = _teamSkaters[(int)team][slot];
-                if (excludeControlled && team == PlayerTeam && mate == ControlledSkater) continue;
-                candidates.Add(mate);
+                if (mate == pivot) continue;
+                if (excludeControlled && mate == ControlledSkater) continue;
+                float distance = Mathf.Abs(mate.UnwrappedS - referenceS);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    partner = mate;
+                }
             }
 
-            if (candidates.Count < count) return null;
+            if (pivot == null && partner == null) return null;
 
-            candidates.Sort(delegate(Skater a, Skater b)
+            // If the pivot was busy or controlled, fall back to the two nearest non-jammers.
+            if (pivot == null)
             {
-                float da = Mathf.Abs(a.UnwrappedS - referenceS);
-                float db = Mathf.Abs(b.UnwrappedS - referenceS);
-                return da.CompareTo(db);
-            });
+                pivot = partner;
+                partner = null;
+                bestDistance = float.MaxValue;
+                for (int slot = 1; slot < 5; slot++)
+                {
+                    Skater mate = _teamSkaters[(int)team][slot];
+                    if (mate == pivot) continue;
+                    if (excludeControlled && mate == ControlledSkater) continue;
+                    float distance = Mathf.Abs(mate.UnwrappedS - referenceS);
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        partner = mate;
+                    }
+                }
+            }
 
-            Skater[] result = new Skater[count];
-            for (int i = 0; i < count; i++) result[i] = candidates[i];
-            return result;
+            if (partner == null) return null;
+            return new[] { pivot, partner };
         }
 
         private Skater FindNearestNonJammer(TeamId team, float referenceS, bool excludeControlled)
@@ -1297,13 +1356,11 @@ namespace DerbyOfTheDamned
             state.WhipConnected = true;
             state.ActiveTimeLeft = DerbyConstants.WhipFlashSeconds;
 
-            Vector3 forward = jammer.Forward;
-            jammer.AddSpeedBurst(
-                DerbyConstants.WhipSpeedBoost,
-                DerbyConstants.WhipMaxMultiplier,
-                DerbyConstants.WhipBoostSeconds,
-                forward * DerbyConstants.WhipImpulse);
-            whipper.AddImpulse(-forward * 2.2f);
+            // The burst drives the jammer forward along his lane for about one second.
+            Vector3 laneForward = _track.TangentAt(jammer.TrackS);
+            jammer.StartWhipBurst(laneForward);
+            whipper.AddImpulse(-laneForward * 2.2f);
+            DerbySfx.PlayWhip(jammer.GroundPosition);
 
             AddBanner(DerbyConstants.TeamName(team).ToUpper() + " WHIP!", DerbyConstants.TeamColor(team));
         }
@@ -1377,14 +1434,16 @@ namespace DerbyOfTheDamned
                 }
             }
 
-            // Whip: the Cryptids jammer is near a teammate blocker.
+            // Whip: the Cryptids jammer is near a teammate blocker. He calls for the
+            // sling as soon as he is close, even at low speed, so he attacks gaps fast.
             if (ownJammer != null)
             {
                 Skater whipper = FindNearestNonJammer(team, ownJammer.UnwrappedS, false);
                 if (whipper != null)
                 {
                     float distance = Vector3.Distance(ownJammer.GroundPosition, whipper.GroundPosition);
-                    if (distance <= 12.1f && ownJammer.Speed > 3.3f)
+                    bool nearForWhip = distance <= 14.5f && (ownJammer.Speed > 2.0f || distance <= 9.5f);
+                    if (nearForWhip && opposingJammer != null && opposingJammer.UnwrappedS > ownJammer.UnwrappedS - 6f)
                     {
                         if (TryStartPlay(team, PlayType.Whip)) return;
                     }

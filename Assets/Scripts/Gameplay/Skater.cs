@@ -16,10 +16,20 @@ namespace DerbyOfTheDamned
         private Transform _markerRoot;
         private Transform _bodyRoot;
         private Transform _spriteBillboard;
+        private SpriteRenderer _spriteRenderer;
+        private Material _spriteMaterial;
+        private TrailRenderer _trail;
         private GameObject _selectionRing;
+        private GameObject _selectionArrow;
+        private int _artRow = -1;
+        private int _spriteDirection = -1;
 
         private float _speedBoostTimer;
         private float _speedBoostMultiplier = 1f;
+        private float _laneBurstTimer;
+        private Vector3 _laneBurstDirection;
+        private float _flashTimer;
+        private float _flashDuration;
         private float _dashCooldown;
         private float _blockCooldown;
         private float _unwrappedS;
@@ -55,6 +65,7 @@ namespace DerbyOfTheDamned
             }
         }
         public bool IsBoosted { get { return _speedBoostTimer > 0f; } }
+        public bool IsLaneBurstActive { get { return _laneBurstTimer > 0f; } }
 
         public Vector3 Forward
         {
@@ -101,7 +112,12 @@ namespace DerbyOfTheDamned
             TeamSlot = teamSlot;
             FormationSlot = formationSlot;
 
+            _artRow = DerbyArt.RowFor(Team, TeamSlot);
             BuildVisuals();
+            if (DerbyArt.SheetAvailable && _spriteRenderer != null)
+            {
+                UseSpriteBillboard = true;
+            }
             ApplyRenderMode();
         }
 
@@ -155,17 +171,32 @@ namespace DerbyOfTheDamned
                 new Vector3(0.62f, 0.28f, 0.34f),
                 accentMaterial);
 
-            // Reserved sprite billboard quad: a flat quad that always faces the camera.
-            // Disabled in the graybox slice; set UseSpriteBillboard = true to use it.
-            GameObject billboard = DerbyVisuals.CreatePrimitive(
-                PrimitiveType.Quad,
-                "SpriteBillboard",
-                transform,
-                new Vector3(0f, 2.9f, 0f),
-                new Vector3(3.6f, 5.6f, 1f),
-                bodyMaterial);
+            // Sprite billboard from the roster sheet: a flat sprite that always faces the
+            // camera. Sized by pixelsPerUnit so a 64 px cell is 4.8 ft tall on the rink.
+            GameObject billboard = new GameObject("SpriteBillboard");
+            billboard.transform.SetParent(transform, false);
+            billboard.transform.localPosition = new Vector3(0f, DerbyConstants.SpriteCellFeet * 0.5f, 0f);
             _spriteBillboard = billboard.transform;
-            _spriteBillboard.gameObject.SetActive(false);
+            _spriteRenderer = billboard.AddComponent<SpriteRenderer>();
+            _spriteMaterial = DerbyVisuals.CreateSpriteMaterial("Sprite_" + DisplayName);
+            _spriteRenderer.sharedMaterial = _spriteMaterial;
+            _spriteRenderer.sortingOrder = 10;
+            billboard.SetActive(false);
+
+            // Speed trail for Whip and sprint bursts.
+            GameObject trailObject = new GameObject("Trail");
+            trailObject.transform.SetParent(transform, false);
+            trailObject.transform.localPosition = new Vector3(0f, 1.3f, 0f);
+            _trail = trailObject.AddComponent<TrailRenderer>();
+            _trail.time = 0.32f;
+            _trail.startWidth = 2.2f;
+            _trail.endWidth = 0.05f;
+            _trail.minVertexDistance = 0.35f;
+            _trail.numCapVertices = 2;
+            _trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _trail.receiveShadows = false;
+            _trail.sharedMaterial = DerbyVisuals.CreateSpriteMaterial("Trail_" + DisplayName, DerbyConstants.JammerMarkerColor);
+            _trail.emitting = false;
 
             // Overhead role marker, billboarded to the camera.
             GameObject marker = new GameObject("Marker_" + Role);
@@ -211,6 +242,19 @@ namespace DerbyOfTheDamned
                 ringMaterial);
             _selectionRing = ring;
             _selectionRing.SetActive(false);
+
+            // Facing pointer on the ground, in front of the controlled skater, so it is
+            // always clear which way the skater is heading. The root rotates with heading.
+            Material arrowMaterial = DerbyVisuals.CreateMaterial("SelectionArrow", DerbyConstants.SelectionColor, true);
+            GameObject arrow = DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Cube,
+                "SelectionArrow",
+                transform,
+                new Vector3(0f, 0.14f, 2.25f),
+                new Vector3(0.85f, 0.06f, 1.05f),
+                arrowMaterial);
+            _selectionArrow = arrow;
+            _selectionArrow.SetActive(false);
         }
 
         /// <summary>Switches between the graybox capsule body and the sprite billboard quad.</summary>
@@ -234,12 +278,23 @@ namespace DerbyOfTheDamned
         public void SetSelected(bool selected)
         {
             if (_selectionRing != null) _selectionRing.SetActive(selected);
+            if (_selectionArrow != null) _selectionArrow.SetActive(selected);
         }
 
         public void ResetToStart(float startUnwrappedS, float startLateral)
         {
             _speedBoostTimer = 0f;
             _speedBoostMultiplier = 1f;
+            _laneBurstTimer = 0f;
+            _laneBurstDirection = Vector3.zero;
+            _flashTimer = 0f;
+            _flashDuration = 0f;
+            _spriteDirection = -1;
+            if (_trail != null)
+            {
+                _trail.Clear();
+                _trail.emitting = false;
+            }
             _dashCooldown = 0f;
             _blockCooldown = 0f;
             Speed = 0f;
@@ -253,6 +308,8 @@ namespace DerbyOfTheDamned
             Vector3 p = _track.PositionAt(_trackS, _lateral);
             transform.position = new Vector3(p.x, DerbyConstants.GroundY, p.z);
             transform.rotation = Quaternion.Euler(0f, _headingDeg, 0f);
+            RefreshSpriteFrame(true);
+            UpdateFlashVisual();
         }
 
         /// <summary>Called once per frame by DerbyGame. Frozen skaters ignore input before the whistle.</summary>
@@ -260,13 +317,18 @@ namespace DerbyOfTheDamned
         {
             _dashCooldown = Mathf.Max(0f, _dashCooldown - dt);
             _blockCooldown = Mathf.Max(0f, _blockCooldown - dt);
+            _flashTimer = Mathf.Max(0f, _flashTimer - dt);
 
             if (frozen)
             {
                 Speed = 0f;
                 ImpulseVelocity = Vector3.zero;
+                _laneBurstTimer = 0f;
+                if (_trail != null) _trail.emitting = false;
                 return;
             }
+
+            if (_laneBurstTimer > 0f) _laneBurstTimer = Mathf.Max(0f, _laneBurstTimer - dt);
 
             float boostMultiplier = _speedBoostTimer > 0f ? _speedBoostMultiplier : 1f;
             if (_speedBoostTimer > 0f) _speedBoostTimer = Mathf.Max(0f, _speedBoostTimer - dt);
@@ -290,6 +352,11 @@ namespace DerbyOfTheDamned
             if (ImpulseVelocity.sqrMagnitude < 0.0004f) ImpulseVelocity = Vector3.zero;
 
             transform.rotation = Quaternion.Euler(0f, _headingDeg, 0f);
+
+            if (_trail != null)
+            {
+                _trail.emitting = _laneBurstTimer > 0f || (_speedBoostTimer > 0f && _speedBoostMultiplier >= 1.35f);
+            }
         }
 
         /// <summary>Player control: face and move along the camera-relative world direction.</summary>
@@ -298,22 +365,38 @@ namespace DerbyOfTheDamned
             Vector3 direction = input.MoveDirection;
             direction.y = 0f;
 
-            if (direction.sqrMagnitude > 0.0001f)
+            if (_laneBurstTimer > 0f)
+            {
+                // Whip: carry the jammer forward along the lane for the whole burst.
+                float target = DerbyBoost.WhipTargetSpeed(BaseMaxSpeed);
+                Speed = DerbyBoost.AdvanceBurstSpeed(Speed, target, dt);
+                Vector3 lane = _laneBurstDirection;
+                Vector3 sideways = direction - lane * Vector3.Dot(direction, lane);
+                Vector3 blend = lane * 1.15f + sideways * 0.35f;
+                blend.y = 0f;
+                direction = blend.sqrMagnitude > 0.0001f ? blend.normalized : lane;
+                _headingDeg = DerbyTrack.HeadingDegrees(direction);
+            }
+            else if (direction.sqrMagnitude > 0.0001f)
             {
                 direction.Normalize();
-                _headingDeg = DerbyTrack.HeadingDegrees(direction);
-                Speed = Mathf.MoveTowards(Speed, maxSpeed, DerbyConstants.Acceleration * dt);
+                direction = ApplyLaneAssist(direction);
+                float desiredHeading = DerbyTrack.HeadingDegrees(direction);
+                // Smooth turn toward the key direction instead of snapping the heading.
+                _headingDeg = DerbyControls.TurnHeading(
+                    _headingDeg,
+                    desiredHeading,
+                    DerbyConstants.PlayerTurnRateDegrees,
+                    dt);
+                Speed = Mathf.MoveTowards(Speed, maxSpeed, DerbyConstants.PlayerAcceleration * dt);
             }
             else
             {
-                Speed = Mathf.MoveTowards(Speed, 0f, DerbyConstants.CoastDeceleration * dt);
+                Speed = Mathf.MoveTowards(Speed, 0f, DerbyConstants.PlayerCoastDeceleration * dt);
             }
 
             // Ease back down after a boost ends.
-            if (Speed > maxSpeed)
-            {
-                Speed = Mathf.MoveTowards(Speed, maxSpeed, DerbyConstants.BrakeDeceleration * 0.55f * dt);
-            }
+            Speed = DerbyBoost.EaseAfterBurst(Speed, maxSpeed, dt);
 
             if (input.DashPressed && _dashCooldown <= 0f)
             {
@@ -326,9 +409,51 @@ namespace DerbyOfTheDamned
             }
         }
 
+        /// <summary>
+        /// At the lane edge, if the desired direction pushes outward, glide along the lane
+        /// line with a small inward nudge instead of stalling against the edge.
+        /// </summary>
+        private Vector3 ApplyLaneAssist(Vector3 desired)
+        {
+            float limit = DerbyConstants.TrackHalfWidth - DerbyConstants.TrackEdgeMargin;
+            float band = DerbyConstants.LaneAssistBand;
+            bool nearOutside = _lateral > limit - band;
+            bool nearInside = _lateral < -limit + band;
+            if (!nearOutside && !nearInside) return desired;
+
+            Vector3 probe = transform.position + desired * 2f;
+            float probeS;
+            float probeLat;
+            _track.Project(probe, out probeS, out probeLat);
+            bool pushingOut = (nearOutside && probeLat > _lateral + 0.05f) ||
+                              (nearInside && probeLat < _lateral - 0.05f);
+            if (!pushingOut) return desired;
+
+            Vector3 tangent = _track.TangentAt(_trackS);
+            Vector3 outward = _track.PositionAt(_trackS, _lateral + 1f) - _track.PositionAt(_trackS, _lateral);
+            outward.y = 0f;
+            if (outward.sqrMagnitude < 0.0001f) return desired;
+            outward.Normalize();
+
+            return DerbyControls.LaneAssistDirection(desired, tangent, outward, true);
+        }
+
         /// <summary>AI control: throttle along the facing direction and steer the heading.</summary>
         private void TickSteer(float dt, SkaterInput input, float maxSpeed, float boostMultiplier)
         {
+            if (_laneBurstTimer > 0f)
+            {
+                // AI jammer whip: hold the lane line and ride the boosted speed.
+                float target = DerbyBoost.WhipTargetSpeed(BaseMaxSpeed);
+                Speed = DerbyBoost.AdvanceBurstSpeed(Speed, target, dt);
+                _headingDeg = DerbyControls.TurnHeading(
+                    _headingDeg,
+                    DerbyTrack.HeadingDegrees(_laneBurstDirection),
+                    DerbyConstants.PlayerTurnRateDegrees,
+                    dt);
+                return;
+            }
+
             float throttle = Mathf.Clamp(input.Throttle, -1f, 1f);
             float speedRatio = Mathf.Clamp01(Mathf.Abs(Speed) / BaseMaxSpeed);
 
@@ -398,7 +523,7 @@ namespace DerbyOfTheDamned
         {
             if (_billboardCamera == null) return;
 
-            // Screen-aligned markers and the sprite-billboard quad always face the camera.
+            // Screen-aligned markers and the sprite-billboard always face the camera.
             if (_markerRoot != null)
             {
                 _markerRoot.rotation = _billboardCamera.transform.rotation;
@@ -406,7 +531,77 @@ namespace DerbyOfTheDamned
             if (_spriteBillboard != null && _spriteBillboard.gameObject.activeSelf)
             {
                 _spriteBillboard.rotation = _billboardCamera.transform.rotation;
+                RefreshSpriteFrame(false);
+                UpdateFlashVisual();
             }
+        }
+
+        /// <summary>Pick the roster sprite for the nearest of the 8 directions to the skater's facing.</summary>
+        private void RefreshSpriteFrame(bool force)
+        {
+            if (_spriteRenderer == null || _billboardCamera == null || _artRow < 0) return;
+            int direction = DerbyArt.DirectionIndex(Forward, _billboardCamera.transform.rotation);
+            if (!force && direction == _spriteDirection) return;
+            _spriteDirection = direction;
+            Sprite sprite = DerbyArt.GetSprite(_artRow, direction);
+            if (sprite != null) _spriteRenderer.sprite = sprite;
+        }
+
+        private void UpdateFlashVisual()
+        {
+            if (_spriteRenderer == null) return;
+            if (_flashTimer > 0f && _flashDuration > 0f)
+            {
+                float k = Mathf.Clamp01(_flashTimer / _flashDuration);
+                _spriteRenderer.color = Color.Lerp(Color.white, new Color(1f, 0.93f, 0.55f, 1f), k);
+            }
+            else
+            {
+                _spriteRenderer.color = Color.white;
+            }
+        }
+
+        /// <summary>Brighten the sprite briefly after a burst.</summary>
+        public void Flash(float seconds)
+        {
+            _flashTimer = Mathf.Max(_flashTimer, seconds);
+            _flashDuration = Mathf.Max(0.01f, _flashTimer);
+        }
+
+        /// <summary>
+        /// Whip: a clear forward burst along the lane for about one second. The jammer
+        /// gets an immediate speed jump and keeps accelerating to the boosted top speed,
+        /// so the speed really rises even when the player holds no key.
+        /// </summary>
+        public void StartWhipBurst(Vector3 laneForward)
+        {
+            laneForward.y = 0f;
+            if (laneForward.sqrMagnitude < 0.0001f) laneForward = Forward;
+            laneForward.Normalize();
+
+            _laneBurstDirection = laneForward;
+            _laneBurstTimer = DerbyConstants.WhipBoostSeconds;
+            Speed = DerbyBoost.BurstSpeed(
+                Speed,
+                BaseMaxSpeed,
+                DerbyConstants.WhipSpeedBoost,
+                DerbyConstants.WhipMaxMultiplier);
+            ApplySpeedBoost(DerbyConstants.WhipMaxMultiplier, DerbyConstants.WhipBoostSeconds);
+            AddImpulse(laneForward * DerbyConstants.WhipImpulse);
+            Flash(DerbyConstants.WhipFlashSeconds);
+        }
+
+        /// <summary>Sprint from a full stamina bar: a short burst forward along the current heading.</summary>
+        public void AddSprintBurst()
+        {
+            Speed = DerbyBoost.BurstSpeed(
+                Speed,
+                BaseMaxSpeed,
+                DerbyConstants.SprintBurst,
+                DerbyConstants.SprintMaxMultiplier);
+            ApplySpeedBoost(DerbyConstants.SprintMaxMultiplier, DerbyConstants.SprintDuration);
+            AddImpulse(Forward * (DerbyConstants.SprintBurst * 0.4f));
+            Flash(DerbyConstants.SprintDuration * 0.6f);
         }
 
         /// <summary>Move by a world-space delta, clamp to the track and update progress.</summary>

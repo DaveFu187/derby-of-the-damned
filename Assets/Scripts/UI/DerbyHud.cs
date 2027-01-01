@@ -67,8 +67,8 @@ namespace DerbyOfTheDamned
             "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - protect the jammer and hold the pack.\n\nYou control the purple Ghastly Monsters. Press Tab to switch skater.",
             "The first time your jammer passes the whole pack, it scores nothing.\n\nAfter that, each opposing blocker you pass scores 1 point.\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
             "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
-            "W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.\nSpace - block (pivot and blockers, in the pack).\n1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   Q - call off (Lead only).\nEnter / R - restart after the jam.",
-            "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward fast.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
+            "W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.\n\nTap Space - pump the sprint bar. A full bar gives a short sprint.\n\nSpace - block (pivot and blockers, in the pack).\n1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   Q - call off (Lead only).\nEnter / R - restart after the jam.",
+            "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward for a 1 second burst.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
         };
 
         public void Initialize(DerbyGame game)
@@ -205,7 +205,7 @@ namespace DerbyOfTheDamned
         private void DrawTutorialButton(float w, float h)
         {
             float x = w - 24f - 190f;
-            float y = 24f + 142f + 10f;
+            float y = 24f + 184f + 10f;
             Rect rect = new Rect(x, y, 190f, 34f);
             if (DrawButton(rect, "TUTORIAL  (T)", new Color(0.08f, 0.09f, 0.13f, 0.92f)))
             {
@@ -388,7 +388,7 @@ namespace DerbyOfTheDamned
                 DrawLabel(new Rect(left + 220f, top + 78f, 220f, 56f), "Movement follows\nthe camera.", _tutorialSmall, TextDim);
 
                 float rowY = area.y + 244f;
-                DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK     TAB  SWITCH SKATER", _tutorialSmall, TextMain);
+                DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK (PACK)  /  TAP TO PUMP SPRINT", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT  JUKE DASH     Q  CALL OFF", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 74f, area.width - 32f, 26f), "1 / 2 / 3  PLAYS", _tutorialSmall, ReadyColor);
                 DrawLabel(new Rect(area.x + 16f, rowY + 112f, area.width - 32f, 26f), "ENTER / R  RESTART AFTER THE JAM", _tutorialSmall, TextDim);
@@ -569,7 +569,7 @@ namespace DerbyOfTheDamned
         private void DrawControlPanel(float w)
         {
             const float panelWidth = 310f;
-            const float panelHeight = 142f;
+            const float panelHeight = 184f;
             float x = w - panelWidth - 24f;
             float y = 24f;
             DrawPanel(new Rect(x, y, panelWidth, panelHeight), PanelColor);
@@ -612,6 +612,30 @@ namespace DerbyOfTheDamned
                 ? "JUKE DASH: READY"
                 : "JUKE DASH: " + PlaySeconds(skater.DashCooldown);
             DrawLabel(new Rect(x + 16f, y + 113f, panelWidth - 32f, 20f), dashLine, _small, TextDim);
+
+            // Sprint stamina bar: fills with each Space tap, drains during the sprint, then cools down.
+            float barY = y + 138f;
+            DrawLabel(new Rect(x + 16f, barY, panelWidth - 32f, 18f), "SPRINT  -  TAP SPACE TO PUMP", _panelTitle, TextDim);
+            Rect bar = new Rect(x + 16f, barY + 22f, panelWidth - 32f, 14f);
+            DrawRect(bar, new Color(1f, 1f, 1f, 0.09f));
+            float charge = Mathf.Clamp01(_game.SprintCharge);
+            Color fill = new Color(0.72f, 0.86f, 1f, 0.95f);
+            if (_game.SprintActive) fill = new Color(0.55f, 0.92f, 1f, 1f);
+            else if (_game.SprintCoolingDown) fill = new Color(0.42f, 0.45f, 0.55f, 0.9f);
+            else if (_game.SprintReady) fill = ReadyColor;
+            if (charge > 0f) DrawRect(new Rect(bar.x, bar.y, bar.width * charge, bar.height), fill);
+            if (_game.SprintActive)
+            {
+                DrawLabel(bar, "SPRINT!", _tutorialSmall, new Color(0.04f, 0.06f, 0.1f, 1f));
+            }
+            else if (_game.SprintCoolingDown)
+            {
+                DrawLabel(bar, "COOLDOWN", _tutorialSmall, new Color(0.72f, 0.75f, 0.82f, 1f));
+            }
+            else if (_game.SprintReady)
+            {
+                DrawLabel(new Rect(bar.x, bar.y - 24f, bar.width, 18f), "READY", _tutorialSmall, ReadyColor);
+            }
         }
 
         private void DrawControlsBar(float w, float h)
@@ -624,7 +648,7 @@ namespace DerbyOfTheDamned
 
             DrawLabel(
                 new Rect(x + 8f, y + 8f, width - 16f, 26f),
-                "MOVE  W A S D / Arrows     BRAKE  S / Down     JUKE DASH  Left Shift     BLOCK  Space     SWITCH  Tab",
+                "MOVE  W A S D / Arrows     BRAKE  S / Down     JUKE DASH  Left Shift     BLOCK  Space     SPRINT  tap Space to pump     SWITCH  Tab",
                 _controls,
                 TextMain);
             DrawLabel(
