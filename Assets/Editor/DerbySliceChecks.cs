@@ -77,6 +77,7 @@ namespace DerbyOfTheDamned.EditorTools
             CheckMouseOrbitCamera();
             CheckDirtyHitReach();
             CheckSoftEdge();
+            CheckMouseAndPadBindings();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -418,14 +419,17 @@ namespace DerbyOfTheDamned.EditorTools
             float[] aspects = { 16f / 9f, 4f / 3f, 21f / 9f };
             for (int i = 0; i < aspects.Length; i++)
             {
-                float size = Mathf.Max(maxY, maxX / aspects[i]) + DerbyConstants.CameraFitPadding;
-                Check(size * aspects[i] >= maxX, "Camera fits rink width at aspect " + aspects[i]);
-                Check(size >= maxY, "Camera fits rink height at aspect " + aspects[i]);
+                float full = Mathf.Max(maxY, maxX / aspects[i]) + DerbyConstants.CameraFitPadding;
+                float size = full * DerbyConstants.CameraZoom;
+                Check(size < full, "Camera is zoomed in at aspect " + aspects[i]);
+                Check(size > full * 0.7f, "Camera zoom keeps most of the rink in view at aspect " + aspects[i]);
             }
 
-            // The ortho size is sane for the 88 x 53 ft rink (not the old tiny 23 units).
-            float size169 = Mathf.Max(maxY, maxX / (16f / 9f)) + DerbyConstants.CameraFitPadding;
-            Check(size169 > 30f && size169 < 80f, "Ortho size for the scaled rink is sane (" + size169 + ")");
+            // Pass 7: ortho size is 20 to 25 percent smaller than the full-rink fit.
+            float full169 = Mathf.Max(maxY, maxX / (16f / 9f)) + DerbyConstants.CameraFitPadding;
+            float size169 = full169 * DerbyConstants.CameraZoom;
+            Check(size169 > 25f && size169 < 60f, "Ortho size for the zoomed rink is sane (" + size169 + ")");
+            Check(size169 < full169 * 0.82f && size169 > full169 * 0.72f, "Camera is about 20 to 25 percent closer (" + size169 + " vs " + full169 + ")");
 
             // Isometric angle: camera looks down, yaw 45.
             Vector3 forward = rotation * Vector3.forward;
@@ -1172,9 +1176,8 @@ namespace DerbyOfTheDamned.EditorTools
             Check(yaw >= -180f && yaw <= 180f, "Orbit yaw wraps cleanly (" + yaw + ")");
             CheckNear(yaw, -150f, 0.001f, "Orbit yaw crosses the 180 degree seam the short way");
 
-            Check(DerbyOrbit.IsResetPressed(true, false), "Home key resets the camera");
-            Check(DerbyOrbit.IsResetPressed(false, true), "Middle mouse click resets the camera");
-            Check(!DerbyOrbit.IsResetPressed(false, false), "No reset without Home or middle mouse");
+            Check(DerbyOrbit.IsResetPressed(true), "Home key resets the camera");
+            Check(!DerbyOrbit.IsResetPressed(false), "No camera reset without Home (middle click is the power key)");
 
             // Rotation follows yaw and pitch.
             Quaternion baseRot = DerbyOrbit.Rotation(pitch, 45f, 0f);
@@ -1254,6 +1257,73 @@ namespace DerbyOfTheDamned.EditorTools
             Check(!DerbyWall.IsHardPush(DerbyConstants.SoftEdgeBreakSpeed - 1f), "A gentle contact does not break the soft edge");
             Check(DerbyWall.IsHardPush(DerbyConstants.SoftEdgeBreakSpeed), "A hard hit breaks the soft edge");
             Check(DerbyWall.IsHardPush(DerbyConstants.PowerShoveImpulse * 0.5f), "A shove can knock a skater out of bounds");
+        }
+
+        // ---------- 27. Pass 7: mouse and controller bindings, zoom, team markers ----------
+        private static void CheckMouseAndPadBindings()
+        {
+            // Mouse buttons: left block, right elbow, middle power, mouse 4 trip, mouse 5 whip.
+            Check(DerbyBindings.MouseButton(GameAction.Block) == 0, "Left click (mouse 0) is block");
+            Check(DerbyBindings.MouseButton(GameAction.Elbow) == 1, "Right click (mouse 1) is elbow");
+            Check(DerbyBindings.MouseButton(GameAction.Power) == 2, "Middle click (mouse 2) is monster power");
+            Check(DerbyBindings.MouseButton(GameAction.Trip) == 3, "Mouse 4 (side back, button 3) is trip");
+            Check(DerbyBindings.MouseButton(GameAction.Whip) == 4, "Mouse 5 (side forward, button 4) is whip");
+            Check(DerbyBindings.MouseName(GameAction.Block).Contains("LEFT"), "Block mouse label is LEFT CLICK");
+            Check(DerbyBindings.MouseName(GameAction.Elbow).Contains("RIGHT"), "Elbow mouse label is RIGHT CLICK");
+            Check(DerbyBindings.MouseName(GameAction.Power).Contains("MIDDLE"), "Power mouse label is MIDDLE CLICK");
+            Check(DerbyBindings.MouseName(GameAction.Trip).Contains("4"), "Trip mouse label is MOUSE 4");
+            Check(DerbyBindings.MouseName(GameAction.Whip).Contains("5"), "Whip mouse label is MOUSE 5");
+
+            // Keyboard alternates stay working.
+            Check(DerbyBindings.KeyFor(GameAction.Block) == KeyCode.Space, "Space is still the block key");
+            Check(DerbyBindings.KeyFor(GameAction.Elbow) == KeyCode.E, "E is still the elbow key");
+            Check(DerbyBindings.KeyFor(GameAction.Power) == KeyCode.Q, "Q is still the power key");
+            Check(DerbyBindings.KeyFor(GameAction.Trip) == KeyCode.X, "X is still the trip key");
+            Check(DerbyBindings.KeyFor(GameAction.Whip) == KeyCode.Alpha2, "2 is still the whip key");
+
+            // Controller face buttons and shoulders.
+            Check(DerbyBindings.PadName(GameAction.Block) == "A", "Pad A is block");
+            Check(DerbyBindings.PadName(GameAction.Elbow) == "B", "Pad B is elbow");
+            Check(DerbyBindings.PadName(GameAction.Trip) == "Y", "Pad Y is trip");
+            Check(DerbyBindings.PadName(GameAction.Power) == "LB", "Pad LB is power");
+            Check(DerbyBindings.PadName(GameAction.Whip) == "RB", "Pad RB is whip");
+            for (int i = 0; i < 5; i++)
+            {
+                GameAction action = (GameAction)i;
+                Check(DerbyBindings.MouseButton(action) >= 0, "Action " + action + " has a mouse button");
+                Check(DerbyBindings.KeyFor(action) != KeyCode.None, "Action " + action + " has a key alternate");
+                Check(!string.IsNullOrEmpty(DerbyBindings.PadAxis(action)), "Action " + action + " has a pad axis");
+            }
+
+            // HUD clicks and the tutorial must not fire a move.
+            Check(DerbyBindings.ActionAllowed(false, false), "A click on the rink fires a move");
+            Check(!DerbyBindings.ActionAllowed(true, false), "A click on the HUD does not fire a move");
+            Check(!DerbyBindings.ActionAllowed(false, true), "No move fires while the tutorial is open");
+            List<Rect> hudRects = new List<Rect> { new Rect(0f, 0f, 300f, 150f), new Rect(1600f, 900f, 300f, 160f) };
+            Check(DerbyBindings.PointInAnyRect(new Vector2(100f, 50f), hudRects), "Pointer inside a HUD panel is over the HUD");
+            Check(!DerbyBindings.PointInAnyRect(new Vector2(800f, 500f), hudRects), "Pointer on the rink is not over the HUD");
+            Check(!DerbyBindings.PointInAnyRect(new Vector2(100f, 50f), null), "Null HUD rect list is safe");
+
+            // Pass 7 camera distance: about 20 to 25 percent closer, lower pitch kept.
+            Check(DerbyConstants.CameraDistance < 300f * 0.81f && DerbyConstants.CameraDistance > 300f * 0.74f,
+                "Camera distance is 20 to 25 percent closer (" + DerbyConstants.CameraDistance + ")");
+            Check(DerbyConstants.CameraZoom < 0.81f && DerbyConstants.CameraZoom > 0.74f,
+                "Camera ortho zoom is 20 to 25 percent closer (" + DerbyConstants.CameraZoom + ")");
+            Check(DerbyConstants.CameraPitchDegrees >= 25f && DerbyConstants.CameraPitchDegrees <= 30f,
+                "Lower isometric pitch is kept");
+
+            // Pass 7 team readability: distinct team colour and accent.
+            Color ghastly = DerbyConstants.TeamColor(TeamId.Ghastly);
+            Color cryptids = DerbyConstants.TeamColor(TeamId.Cryptids);
+            Check(ghastly != cryptids, "The two teams have different colours");
+            Check(ghastly.b > ghastly.g, "Ghastly is purple (blue over green)");
+            Check(cryptids.b > cryptids.r, "Cryptids is blue (blue over red)");
+            Check(DerbyConstants.TeamAccentColor(TeamId.Ghastly) != DerbyConstants.TeamAccentColor(TeamId.Cryptids),
+                "The two teams have different accent colours");
+            Color ghastlyAccent = DerbyConstants.TeamAccentColor(TeamId.Ghastly);
+            Color cryptidsAccent = DerbyConstants.TeamAccentColor(TeamId.Cryptids);
+            Check(ghastlyAccent.g > ghastlyAccent.r && ghastlyAccent.g > ghastlyAccent.b, "Ghastly accent is green");
+            Check(cryptidsAccent.r > 0.8f && cryptidsAccent.g > 0.8f && cryptidsAccent.b > 0.8f, "Cryptids accent is white");
         }
     }
 }

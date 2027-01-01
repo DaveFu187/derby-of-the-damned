@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace DerbyOfTheDamned
@@ -294,15 +295,20 @@ namespace DerbyOfTheDamned
         public const float SoftEdgeNudge = 3.5f;
         public const float SoftEdgeBreakSpeed = 7f;
         public const float SoftEdgeNudgeCooldown = 0.25f;
-        public const float CameraDistance = 300f;
+        // Pass 7: camera is about 22% closer so the skaters read big on screen.
+        public const float CameraDistance = 234f;
+        public const float CameraZoom = 0.78f;
         public const float CameraFitPadding = 3f;
 
         // Tutorial
         public const string TutorialSeenKey = "DerbyTutorialSeen";
         public const int TutorialStepCount = 6;
 
+        // Pass 7 team colours: Ghastly purple/green, Cryptids blue/white.
         public static readonly Color GhastlyColor = new Color(0.57f, 0.32f, 1.0f, 1f);
-        public static readonly Color CryptidsColor = new Color(0.16f, 0.78f, 0.52f, 1f);
+        public static readonly Color GhastlyAccentColor = new Color(0.42f, 0.95f, 0.52f, 1f);
+        public static readonly Color CryptidsColor = new Color(0.20f, 0.58f, 1.0f, 1f);
+        public static readonly Color CryptidsAccentColor = new Color(0.94f, 0.97f, 1.0f, 1f);
         public static readonly Color JammerMarkerColor = new Color(1.0f, 0.83f, 0.22f, 1f);
         public static readonly Color PivotMarkerColor = new Color(0.96f, 0.97f, 1.0f, 1f);
         public static readonly Color SelectionColor = new Color(1.0f, 0.96f, 0.35f, 1f);
@@ -310,6 +316,11 @@ namespace DerbyOfTheDamned
         public static Color TeamColor(TeamId team)
         {
             return team == TeamId.Ghastly ? GhastlyColor : CryptidsColor;
+        }
+
+        public static Color TeamAccentColor(TeamId team)
+        {
+            return team == TeamId.Ghastly ? GhastlyAccentColor : CryptidsAccentColor;
         }
 
         public static string TeamName(TeamId team)
@@ -1039,9 +1050,117 @@ namespace DerbyOfTheDamned
             return Quaternion.Euler(pitchDegrees, baseYawDegrees + orbitYawDegrees, 0f);
         }
 
-        public static bool IsResetPressed(bool homeKey, bool middleMouse)
+        /// <summary>Pass 7: middle click is the power key now, so Home is the camera reset.</summary>
+        public static bool IsResetPressed(bool homeKey)
         {
-            return homeKey || middleMouse;
+            return homeKey;
+        }
+    }
+
+    public enum GameAction
+    {
+        Block = 0,
+        Elbow = 1,
+        Trip = 2,
+        Power = 3,
+        Whip = 4
+    }
+
+    /// <summary>Pass 7 input bindings: mouse buttons, keyboard alternates and controller buttons.</summary>
+    public static class DerbyBindings
+    {
+        public static int MouseButton(GameAction action)
+        {
+            switch (action)
+            {
+                case GameAction.Block: return 0;   // left click
+                case GameAction.Elbow: return 1;   // right click
+                case GameAction.Power: return 2;   // middle click
+                case GameAction.Trip: return 3;    // mouse 4, side back
+                case GameAction.Whip: return 4;    // mouse 5, side forward
+                default: return -1;
+            }
+        }
+
+        public static string MouseName(GameAction action)
+        {
+            switch (action)
+            {
+                case GameAction.Block: return "LEFT CLICK";
+                case GameAction.Elbow: return "RIGHT CLICK";
+                case GameAction.Power: return "MIDDLE CLICK";
+                case GameAction.Trip: return "MOUSE 4";
+                case GameAction.Whip: return "MOUSE 5";
+                default: return "-";
+            }
+        }
+
+        public static KeyCode KeyFor(GameAction action)
+        {
+            switch (action)
+            {
+                case GameAction.Block: return KeyCode.Space;
+                case GameAction.Elbow: return KeyCode.E;
+                case GameAction.Trip: return KeyCode.X;
+                case GameAction.Power: return KeyCode.Q;
+                case GameAction.Whip: return KeyCode.Alpha2;
+                default: return KeyCode.None;
+            }
+        }
+
+        public static string KeyName(GameAction action)
+        {
+            switch (action)
+            {
+                case GameAction.Block: return "Space";
+                case GameAction.Elbow: return "E";
+                case GameAction.Trip: return "X";
+                case GameAction.Power: return "Q";
+                case GameAction.Whip: return "2";
+                default: return "-";
+            }
+        }
+
+        public static string PadName(GameAction action)
+        {
+            switch (action)
+            {
+                case GameAction.Block: return "A";
+                case GameAction.Elbow: return "B";
+                case GameAction.Trip: return "Y";
+                case GameAction.Power: return "LB";
+                case GameAction.Whip: return "RB";
+                default: return "-";
+            }
+        }
+
+        public static string PadAxis(GameAction action)
+        {
+            switch (action)
+            {
+                case GameAction.Block: return "Pad Block";
+                case GameAction.Elbow: return "Pad Elbow";
+                case GameAction.Trip: return "Pad Trip";
+                case GameAction.Power: return "Pad Power";
+                case GameAction.Whip: return "Pad Whip";
+                default: return "-";
+            }
+        }
+
+        /// <summary>HUD clicks and the tutorial overlay must not fire a move.</summary>
+        public static bool ActionAllowed(bool pointerOverHud, bool tutorialOpen)
+        {
+            return !pointerOverHud && !tutorialOpen;
+        }
+
+        public static bool PointInAnyRect(Vector2 point, IList<Rect> rects)
+        {
+            if (rects == null) return false;
+            for (int i = 0; i < rects.Count; i++)
+            {
+                if (rects[i].Contains(point)) return true;
+            }
+            return false;
         }
     }
 

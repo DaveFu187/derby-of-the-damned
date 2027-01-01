@@ -460,3 +460,49 @@ Not viewed in Play mode: this pass was checked by headless slice checks only.
    Confirm re-entry behind the exit point still works.
 
 Not viewed in Play mode: this pass was checked by headless slice checks only.
+
+## Pass 7 update (point-and-click controls, bigger skaters, team readability)
+
+- **Mouse does the moves.** Bindings are in `ProjectSettings/InputManager.asset`
+  and `DerbyBindings`:
+  - **Left click** = block (same as Space). It does not pump the sprint.
+  - **Right click** = elbow (same as E).
+  - **Middle click** = monster power (same as Q). Middle click no longer resets
+    the camera; **Home** is the camera reset.
+  - **Mouse 4** (side back) = trip (same as X).
+  - **Mouse 5** (side forward) = whip (same as 2).
+  Keys Space / E / Q / X / 2 still work as alternates. Mouse look keeps
+  working while buttons are held. Clicks over HUD panels or the tutorial do
+  not fire a move (`DerbyHud.PointerOverHud`).
+- **Controller.** Left stick steers, right stick orbits the camera. Face
+  buttons and shoulders: **A** block, **B** elbow, **Y** trip, **LB** power,
+  **RB** whip (Xbox names; PS Cross / Circle / Triangle / L1 / R1). New pad
+  axes `Pad Block`, `Pad Elbow`, `Pad Trip`, `Pad Power`, `Pad Whip` are in the
+  Input Manager.
+- **Bigger skaters.** The orthographic camera is about 22% closer: zoom 0.78
+  and distance 234 ft, with the low 26 deg pitch kept.
+- **Team readability.** Cryptids are now blue with white accents; Ghastly
+  Monsters are purple with green accents. Every skater has an always-on
+  team-colour ring and accent disc under the feet and a team-colour band
+  across the torso. The jammer and pivot also get a small `JAMMER` / `PIVOT`
+  text tag above them. Sprite sheet files on disk are unchanged.
+- Controls bar, tutorial and HUD text are updated. `DerbySliceChecks` now runs
+  1224 checks (mouse and controller bindings, HUD click guard, camera zoom and
+  distance, team colours). Batch run: 1224 passed, 0 failed.
+
+### Pass 7: what to check in Play mode
+
+1. Mouse moves: left click blocks, right click elbows, middle click fires the
+   monster power, mouse 4 trips, mouse 5 calls Whip. Check each also still
+   works on its key (Space, E, Q, X, 2).
+2. HUD clicks: click on the scoreboard, side panels and controls bar. No move
+   should fire.
+3. Camera: moving the mouse should orbit while you hold a click. Home should
+   snap the camera back. (Middle click is power now.)
+4. Controller: left stick steer, right stick look, A block, B elbow, Y trip,
+   LB power, RB whip.
+5. Readability: skaters should be clearly bigger, with blue/white rings on the
+   Cryptids and purple/green rings on the Ghastly Monsters, a team band on the
+   torso, and a `JAMMER` or `PIVOT` tag over those two roles.
+
+Not viewed in Play mode: this pass was checked by headless slice checks only.

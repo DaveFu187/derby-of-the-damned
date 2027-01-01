@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace DerbyOfTheDamned
@@ -17,6 +18,8 @@ namespace DerbyOfTheDamned
         private DerbyGame _game;
         private Texture2D _white;
         private bool _stylesReady;
+        private float _hudScale = 1f;
+        private readonly List<Rect> _hudRects = new List<Rect>();
 
         private GUIStyle _small;
         private GUIStyle _label;
@@ -67,7 +70,7 @@ namespace DerbyOfTheDamned
             "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - protect the jammer and hold the pack.\n\nYou control the purple Ghastly Monsters. Press Tab to switch skater.",
             "The first time your jammer passes the whole pack, it scores nothing.\n\nAfter that, each opposing blocker you pass scores 1 point.\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
             "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
-"W A S D / Arrows - steer on screen. Two keys give diagonals.\nHold S - skate backwards, facing up the track.\nLeft Shift - juke dash.\nTap Space - pump for push and momentum. Full bar = sprint. Stop tapping to glide.\nSpace - block (pivot and blockers, in the pack).\nE - elbow.   X - trip.   Q - monster power. Foul only if the ref sees it.\nB - sub.   1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   C - call off (Lead only).\nMouse or right stick - orbit camera. Home / middle mouse - reset.\nEnter / R - restart after the jam.",
+"W A S D / Arrows - steer on screen. Two keys give diagonals.\nHold S - skate backwards.   Left Shift - juke dash.\nTap Space - pump for push and momentum. Full bar = sprint. Stop tapping to glide.\nMOUSE: Left click block. Right click elbow. Middle click power.\nMouse 4 trip.   Mouse 5 whip.   Keys still work: Space / E / Q / X / 2.\nPAD: left stick steer, right stick camera. A block, B elbow, Y trip, LB power, RB whip.\nB - sub.   1 / 2 / 3 - Wall / Whip / Waterfall.   Tab - switch skater.\nC - call off (Lead only).   Mouse or right stick - orbit camera. Home - reset.\nEnter / R - restart after the jam.",
             "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward for a 1 second burst.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
         };
 
@@ -159,7 +162,24 @@ namespace DerbyOfTheDamned
 
         private void DrawPanel(Rect rect, Color color)
         {
+            RecordHudRect(rect);
             DrawRect(rect, color);
+        }
+
+        private void RecordHudRect(Rect virtualRect)
+        {
+            _hudRects.Add(new Rect(
+                virtualRect.x * _hudScale,
+                virtualRect.y * _hudScale,
+                virtualRect.width * _hudScale,
+                virtualRect.height * _hudScale));
+        }
+
+        /// <summary>Pass 7: true when the mouse pointer is over a HUD panel or button.</summary>
+        public bool PointerOverHud(Vector3 mouseScreenPosition)
+        {
+            Vector2 point = new Vector2(mouseScreenPosition.x, Screen.height - mouseScreenPosition.y);
+            return DerbyBindings.PointInAnyRect(point, _hudRects);
         }
 
         private void OnGUI()
@@ -170,6 +190,8 @@ namespace DerbyOfTheDamned
             // Fit a 1920x1080 layout to the window. Never let the virtual width fall
             // below 1440, so the side panels never overlap the scoreboard on narrow views.
             float scale = Mathf.Max(0.3f, Mathf.Min(Screen.height / 1080f, Screen.width / 1440f));
+            _hudScale = scale;
+            _hudRects.Clear();
             float w = Screen.width / scale;
             float h = Screen.height / scale;
             GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(scale, scale, 1f));
@@ -197,6 +219,7 @@ namespace DerbyOfTheDamned
         // ---------- Tutorial ----------
         private bool DrawButton(Rect rect, string label, Color background)
         {
+            RecordHudRect(rect);
             DrawRect(rect, background);
             bool clicked = GUI.Button(rect, label, _button);
             DrawRect(new Rect(rect.x, rect.y, rect.width, 2f), new Color(1f, 1f, 1f, 0.25f));
@@ -392,7 +415,7 @@ namespace DerbyOfTheDamned
                 DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK (PACK)  /  TAP TO PUMP SPRINT", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT JUKE DASH   C CALL OFF   MOUSE LOOK   HOME RESET", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 74f, area.width - 32f, 26f), "1 / 2 / 3  PLAYS", _tutorialSmall, ReadyColor);
-                DrawLabel(new Rect(area.x + 16f, rowY + 110f, area.width - 32f, 26f), "E  ELBOW    X  TRIP    B  SUB    Q  POWER", _tutorialSmall, new Color(1f, 0.55f, 0.45f, 1f));
+                DrawLabel(new Rect(area.x + 16f, rowY + 110f, area.width - 32f, 26f), "E/RC ELBOW  X/M4 TRIP  Q/MMB POWER  M5 WHIP", _tutorialSmall, new Color(1f, 0.55f, 0.45f, 1f));
                 DrawLabel(new Rect(area.x + 16f, rowY + 146f, area.width - 32f, 26f), "ENTER / R  RESTART AFTER THE JAM", _tutorialSmall, TextDim);
             }
             else
@@ -738,17 +761,17 @@ namespace DerbyOfTheDamned
 
             DrawLabel(
                 new Rect(x + 8f, y + 6f, width - 16f, 26f),
-                "MOVE  W A S D / Arrows (two keys = diagonal)     BACK SKATE  hold S     DASH  Left Shift     BLOCK  Space     PUMP  tap Space     POWER  Q     SWITCH  Tab     SUB  B",
+                "MOVE  W A S D / Arrows (two keys = diagonal)     BACK SKATE  hold S     DASH  Left Shift     PUMP  tap Space     SWITCH  Tab     SUB  B",
                 _controls,
                 TextMain);
             DrawLabel(
                 new Rect(x + 8f, y + 34f, width - 16f, 26f),
-                "DIRTY  E Elbow    X Trip    POWER  Q  (foul only if the ref sees it)     PLAYS  1 Wall    2 Whip    3 Waterfall     CALL OFF  C",
+                "MOUSE  Left Block   Right Elbow   Middle Power   M4 Trip   M5 Whip     KEYS  Space / E / Q / X / 2   (foul only if the ref sees it)",
                 _controls,
                 new Color(1f, 0.68f, 0.58f, 1f));
             DrawLabel(
                 new Rect(x + 8f, y + 64f, width - 16f, 26f),
-                "CAMERA  mouse / right stick to orbit    Home / middle mouse = reset     RESTART  Enter / R     TUTORIAL  T",
+                "PAD  left stick steer   right stick camera   A Block   B Elbow   Y Trip   LB Power   RB Whip     CALL OFF C     HOME camera reset     RESTART Enter/R     TUTORIAL T",
                 _controls,
                 TextDim);
         }

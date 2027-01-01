@@ -507,3 +507,28 @@ active or cooling down.
   knocked down/stunned/held).
 - `DerbySliceChecks` adds back skate, momentum glide, mouse orbit/dead zone,
   dirty reach/status, soft edge and wider track checks: 1174 passed, 0 failed.
+
+## Pass 7 update
+
+- Bindings: `GameAction` and `DerbyBindings` in `DerbyTypes.cs` map mouse
+  buttons (0 block, 1 elbow, 2 power, 3 trip, 4 whip), key alternates
+  (Space, E, Q, X, 2), pad names and pad axes. `DerbyGame.ActionDown` reads
+  mouse, key and pad, and returns false when `DerbyHud.PointerOverHud` is true
+  or the tutorial is open (`DerbyBindings.ActionAllowed`). `DerbyHud` records
+  panel and button rectangles while drawing. `DerbyGame.ReadPlayerInput` uses
+  `ActionDown(Block)`; Space still pumps the sprint; `HandleDirtyKeys` uses
+  Elbow and Trip; power and Whip use their actions. `DerbyOrbit.IsResetPressed`
+  is Home only.
+- Input Manager: added `Mouse Block`, `Mouse Elbow`, `Mouse Power`,
+  `Mouse Trip`, `Mouse Whip`, `Pad Block` (joy button 0), `Pad Elbow` (1),
+  `Pad Trip` (3), `Pad Power` (4), `Pad Whip` (5). Left/right stick use the
+  existing `Horizontal`/`Vertical` and `Look X`/`Look Y` axes.
+- Camera: `CameraDistance` 234, `CameraZoom` 0.78. `DerbyGame.FitCamera`
+  multiplies the rink fit ortho size by `CameraZoom`. Pitch stays 26 deg.
+- Readability: `CryptidsColor` is blue, `CryptidsAccentColor` white,
+  `GhastlyAccentColor` green, `TeamAccentColor(team)`. `Skater.BuildVisuals`
+  adds always-on `TeamRing`, `TeamRingAccent` and `TeamBand` objects, and
+  `CreateRoleTag` adds a `TextMesh` `JAMMER`/`PIVOT` tag under the billboarded
+  marker for those two roles. Sheet PNG is untouched.
+- `DerbySliceChecks` adds `CheckMouseAndPadBindings` and updates the camera fit
+  checks for zoom: 1224 passed, 0 failed.

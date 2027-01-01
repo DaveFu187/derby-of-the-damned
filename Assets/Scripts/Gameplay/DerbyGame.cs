@@ -110,6 +110,8 @@ namespace DerbyOfTheDamned
 
         // Pass 6: camera orbit and dirty move feedback.
         private float _orbitYaw;
+        private DerbyHud _hud;
+        private bool _pointerOverHud;
         private DirtyMove _dirtyLastMove = DirtyMove.None;
         private bool _dirtyLastHit;
         private float _dirtyFeedbackTimer;
@@ -395,7 +397,8 @@ namespace DerbyOfTheDamned
                 }
             }
 
-            _camera.orthographicSize = Mathf.Max(maxY, maxX / aspect) + DerbyConstants.CameraFitPadding;
+            // Pass 7: zoomed in so skaters read big on screen.
+            _camera.orthographicSize = (Mathf.Max(maxY, maxX / aspect) + DerbyConstants.CameraFitPadding) * DerbyConstants.CameraZoom;
         }
 
         private void BuildWorld()
@@ -536,8 +539,8 @@ namespace DerbyOfTheDamned
         private void CreateHud()
         {
             GameObject hudObject = new GameObject("DerbyHUD");
-            DerbyHud hud = hudObject.AddComponent<DerbyHud>();
-            hud.Initialize(this);
+            _hud = hudObject.AddComponent<DerbyHud>();
+            _hud.Initialize(this);
         }
 
         // ---------- Round and jam flow ----------
@@ -698,6 +701,7 @@ namespace DerbyOfTheDamned
             if (dt <= 0f) return;
 
             HandleCameraOrbit();
+            _pointerOverHud = _hud != null && _hud.PointerOverHud(Input.mousePosition);
             UpdateBannerTimer(dt);
             _noLeadWarnTimer = Mathf.Max(0f, _noLeadWarnTimer - dt);
             _manualSwitchGrace = Mathf.Max(0f, _manualSwitchGrace - dt);
@@ -750,7 +754,7 @@ namespace DerbyOfTheDamned
             _sprint.Tick(dt);
             UpdateSprintGlide(dt);
             if (Input.GetKeyDown(KeyCode.C)) TryPlayerCallOff();
-            if (Input.GetKeyDown(KeyCode.Q)) TryPlayerPower();
+            if (ActionDown(GameAction.Power)) TryPlayerPower();
             if (_state != JamState.Jam) return;
 
             UpdatePack();
@@ -808,8 +812,29 @@ namespace DerbyOfTheDamned
             float lookX = ReadAxisSafe("Mouse X") + ReadAxisSafe("Look X");
             _orbitYaw = DerbyOrbit.ApplyLookYaw(
                 _orbitYaw, lookX, DerbyConstants.CameraOrbitSensitivity, DerbyConstants.CameraOrbitDeadZone);
-            bool reset = DerbyOrbit.IsResetPressed(Input.GetKeyDown(KeyCode.Home), Input.GetMouseButtonDown(2));
+            bool reset = DerbyOrbit.IsResetPressed(Input.GetKeyDown(KeyCode.Home));
             if (reset) _orbitYaw = 0f;
+        }
+
+        /// <summary>Pass 7: mouse button, keyboard alternate or controller face button, guarded from HUD clicks.</summary>
+        private bool ActionDown(GameAction action)
+        {
+            if (!DerbyBindings.ActionAllowed(_pointerOverHud, _tutorialOpen)) return false;
+            if (Input.GetMouseButtonDown(DerbyBindings.MouseButton(action))) return true;
+            if (Input.GetKeyDown(DerbyBindings.KeyFor(action))) return true;
+            return ReadButtonDown(DerbyBindings.PadAxis(action));
+        }
+
+        private static bool ReadButtonDown(string axisName)
+        {
+            try
+            {
+                return Input.GetButtonDown(axisName);
+            }
+            catch (System.ArgumentException)
+            {
+                return false;
+            }
         }
 
         private static float ReadAxisSafe(string axisName)
@@ -871,7 +896,8 @@ namespace DerbyOfTheDamned
             input.Throttle = vertical;
             input.Steer = horizontal;
             input.DashPressed = Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
-            input.BlockPressed = Input.GetKeyDown(KeyCode.Space);
+            // Pass 7: left click or Space or pad A blocks.
+            input.BlockPressed = ActionDown(GameAction.Block);
             input.AllowReverse = false;
 
             // Pass 6: controller left stick steers too (same screen-relative motion).
@@ -887,8 +913,8 @@ namespace DerbyOfTheDamned
             input.BackSkating = DerbyBackSkate.IsBackSkating(vertical < -0.5f, vertical > 0.5f);
 
             // Tap Space to pump the skates. A full stamina bar starts a short sprint.
-            // Blockers still block with Space on the same tap.
-            if (input.BlockPressed) HandleSprintPump();
+            // Blockers still block with Space on the same tap. Left click blocks only.
+            if (Input.GetKeyDown(KeyCode.Space)) HandleSprintPump();
             return input;
         }
 
@@ -1324,6 +1350,7 @@ namespace DerbyOfTheDamned
             if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) wanted = PlayType.Wall;
             else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) wanted = PlayType.Whip;
             else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) wanted = PlayType.Waterfall;
+            else if (ActionDown(GameAction.Whip)) wanted = PlayType.Whip;
 
             if (wanted == PlayType.None) return;
 
@@ -1884,8 +1911,9 @@ namespace DerbyOfTheDamned
         // ---------- Pass 4: dirty moves, fouls and the penalty box ----------
         private void HandleDirtyKeys()
         {
-            if (Input.GetKeyDown(KeyCode.E)) TryPlayerDirty(DirtyMove.Elbow);
-            if (Input.GetKeyDown(KeyCode.X)) TryPlayerDirty(DirtyMove.Trip);
+            // Pass 7: right click / E elbow, mouse 4 / X trip, pad B / Y.
+            if (ActionDown(GameAction.Elbow)) TryPlayerDirty(DirtyMove.Elbow);
+            if (ActionDown(GameAction.Trip)) TryPlayerDirty(DirtyMove.Trip);
         }
 
         public bool TryPlayerDirty(DirtyMove move)

@@ -274,13 +274,48 @@ namespace DerbyOfTheDamned
                     markerMaterial);
             }
 
+            // Pass 7: small role tag over the jammer and pivot.
+            if (Role == SkaterRole.Jammer || Role == SkaterRole.Pivot)
+            {
+                CreateRoleTag(
+                    marker.transform,
+                    Role == SkaterRole.Jammer ? "JAMMER" : "PIVOT",
+                    Role == SkaterRole.Jammer ? DerbyConstants.JammerMarkerColor : DerbyConstants.PivotMarkerColor);
+            }
+
+            // Pass 7: team readability. A bright team-colour ring and accent disc sit under
+            // every skater, always on. A coloured team band crosses the torso over the sprite.
+            Material teamRingMaterial = DerbyVisuals.CreateMaterial("TeamRing_" + DisplayName, DerbyConstants.TeamColor(Team), true);
+            DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Cylinder,
+                "TeamRing",
+                transform,
+                new Vector3(0f, 0.13f, 0f),
+                new Vector3(4.6f, 0.03f, 4.6f),
+                teamRingMaterial);
+            Material teamAccentMaterial = DerbyVisuals.CreateMaterial("TeamAccent_" + DisplayName, DerbyConstants.TeamAccentColor(Team), true);
+            DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Cylinder,
+                "TeamRingAccent",
+                transform,
+                new Vector3(0f, 0.16f, 0f),
+                new Vector3(2.6f, 0.02f, 2.6f),
+                teamAccentMaterial);
+            DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Cube,
+                "TeamBand",
+                transform,
+                new Vector3(0f, 1.6f, 0f),
+                new Vector3(2.5f, 0.55f, 0.5f),
+                teamRingMaterial);
+
             // Selection disc under the controlled skater.
             GameObject ring = DerbyVisuals.CreatePrimitive(
                 PrimitiveType.Cylinder,
                 "SelectionRing",
                 transform,
-                new Vector3(0f, 0.12f, 0f),
-                new Vector3(3.4f, 0.03f, 3.4f),
+                new Vector3(0f, 0.19f, 0f),
+                new Vector3(3.6f, 0.03f, 3.6f),
                 ringMaterial);
             _selectionRing = ring;
             _selectionRing.SetActive(false);
@@ -292,11 +327,39 @@ namespace DerbyOfTheDamned
                 PrimitiveType.Cube,
                 "SelectionArrow",
                 transform,
-                new Vector3(0f, 0.14f, 2.25f),
+                new Vector3(0f, 0.21f, 2.25f),
                 new Vector3(0.85f, 0.06f, 1.05f),
                 arrowMaterial);
             _selectionArrow = arrow;
             _selectionArrow.SetActive(false);
+        }
+
+        private static void CreateRoleTag(Transform parent, string text, Color color)
+        {
+            try
+            {
+                GameObject tag = new GameObject("RoleTag");
+                tag.transform.SetParent(parent, false);
+                tag.transform.localPosition = new Vector3(0f, 1.5f, 0f);
+                TextMesh textMesh = tag.AddComponent<TextMesh>();
+                textMesh.text = text;
+                textMesh.color = color;
+                textMesh.fontSize = 64;
+                textMesh.characterSize = 0.07f;
+                textMesh.anchor = TextAnchor.MiddleCenter;
+                textMesh.alignment = TextAlignment.Center;
+                Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                if (font != null)
+                {
+                    textMesh.font = font;
+                    MeshRenderer renderer = tag.GetComponent<MeshRenderer>();
+                    if (renderer != null) renderer.sharedMaterial = font.material;
+                }
+            }
+            catch (System.Exception)
+            {
+                // The marker shapes still show the role if no built-in font is available.
+            }
         }
 
         /// <summary>Switches between the graybox capsule body and the sprite billboard quad.</summary>
