@@ -1,0 +1,1349 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace DerbyOfTheDamned
+{
+    /// <summary>
+    /// Runs the whole slice at runtime: builds the graybox rink, creates the two teams,
+    /// runs the jam clock, reads player input, drives AI, and applies the rules.
+    /// </summary>
+    public sealed class DerbyGame : MonoBehaviour
+    {
+        public const TeamId PlayerTeam = TeamId.Ghastly;
+
+        private sealed class JammerTracker
+        {
+            public bool[] InitialPassed = new bool[4];
+            public bool[] PassedThisTrip = new bool[4];
+            public float[] PrevRel = new float[4];
+            public int Trip;            // 0 = initial pass, 1+ = scoring trips
+            public int TripPassCount;
+        }
+
+        private struct BannerEvent
+        {
+            public string Text;
+            public Color Color;
+        }
+
+        private static readonly string[][] SkaterNames =
+        {
+            new[] { "Frankie", "Vladia", "Gus", "Gill", "Wisp" },
+            new[] { "Ozzy", "Pickles", "Abbot", "Chip", "Jersey" }
+        };
+
+        private static readonly string[][] SkaterSpecies =
+        {
+            new[] { "Frankenstein's monster", "vampire", "mummy", "gill-man", "ghost" },
+            new[] { "werewolf", "mothman", "bigfoot", "chupacabra", "Jersey Devil" }
+        };
+
+        // Start slots per team, indexed [team, teamSlot]. Slot 0 jammer, 1 pivot, 2-4 blockers.
+        private static readonly float[,] StartS =
+        {
+            { -3.3f, 2.0f, 0.8f, 0.8f, 2.0f },
+            { -4.7f, 2.0f, 0.8f, 0.8f, 2.0f }
+        };
+
+        private static readonly float[,] StartLateral =
+        {
+            { -0.7f, -0.55f, -1.65f, 0.55f, 1.65f },
+            { 0.7f, 0.55f, -0.55f, 1.65f, -1.65f }
+        };
+
+        private DerbyTrack _track;
+        private Camera _camera;
+        private Transform _worldRoot;
+        private Skater[][] _teamSkaters;
+        private TeamPlayState[] _plays;
+        private JammerTracker[] _trackers;
+        private LineRenderer[] _wallLines;
+        private LineRenderer[] _whipLines;
+
+        private readonly int[] _score = new int[2];
+        private readonly Queue<BannerEvent> _bannerQueue = new Queue<BannerEvent>();
+        private string _currentBanner = string.Empty;
+        private Color _currentBannerColor = Color.white;
+        private float _bannerTimer;
+
+        private JamState _state;
+        private JamEndReason _endReason;
+        private float _timeLeft;
+        private float _preJamTimeLeft;
+        private int _leadTeam = -1;
+        private int _controlledSlot;
+        private float _manualSwitchGrace;
+        private float _autoSwitchTimer;
+        private float _noLeadWarnTimer;
+        private float _aiPlayTimer;
+        private int _aiPreJamCursor;
+
+        // ---------- Public read-only state for the HUD ----------
+        public JamState State { get { return _state; } }
+        public JamEndReason EndReason { get { return _endReason; } }
+        public float TimeLeft { get { return _timeLeft; } }
+        public float PreJamTimeLeft { get { return _preJamTimeLeft; } }
+        public int LeadTeam { get { return _leadTeam; } }
+        public int PlayerControlledSlot { get { return _controlledSlot; } }
+        public float PackCenterUnwrapped { get; private set; }
+        public int PackMemberCount { get; private set; }
+        public float BannerTimer { get { return _bannerTimer; } }
+        public string CurrentBanner { get { return _currentBanner; } }
+        public Color CurrentBannerColor { get { return _currentBannerColor; } }
+        public float BannerAlpha
+        {
+            get
+            {
+                if (_bannerTimer <= 0f) return 0f;
+                return Mathf.Clamp01(_bannerTimer / 0.3f);
+            }
+        }
+        public Skater ControlledSkater
+        {
+            get { return GetSkater(PlayerTeam, _controlledSlot); }
+        }
+        public bool PlayerHasLead
+        {
+            get { return _state == JamState.Jam && _leadTeam == (int)PlayerTeam; }
+        }
+
+        public int ScoreGhastly { get { return _score[(int)TeamId.Ghastly]; } }
+        public int ScoreCryptids { get { return _score[(int)TeamId.Cryptids]; } }
+
+        public int GetScore(TeamId team) { return _score[(int)team]; }
+        public float JammerLineS { get { return _track.Length - DerbyConstants.JammerLineBehindPivot; } }
+
+        public Skater GetSkater(TeamId team, int teamSlot)
+        {
+            if (_teamSkaters == null) return null;
+            return _teamSkaters[(int)team][teamSlot];
+        }
+
+        public Skater GetJammer(TeamId team)
+        {
+            return GetSkater(team, 0);
+        }
+
+        public TeamPlayState PlayFor(TeamId team)
+        {
+            return _plays[(int)team];
+        }
+
+        public int GetInitialPassCount(TeamId team)
+        {
+            JammerTracker tracker = _trackers[(int)team];
+            int count = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (tracker.InitialPassed[i]) count++;
+            }
+            return count;
+        }
+
+        public int GetTripPassCount(TeamId team)
+        {
+            return _trackers[(int)team].TripPassCount;
+        }
+
+        public int GetTripNumber(TeamId team)
+        {
+            return _trackers[(int)team].Trip;
+        }
+
+        // ---------- Unity lifecycle ----------
+        private void Awake()
+        {
+            _track = new DerbyTrack();
+            _trackers = new JammerTracker[2];
+            _trackers[0] = new JammerTracker();
+            _trackers[1] = new JammerTracker();
+            _plays = new TeamPlayState[2];
+            _plays[0] = new TeamPlayState();
+            _plays[1] = new TeamPlayState();
+
+            EnsureCameraAndLight();
+            BuildWorld();
+            CreateSkaters();
+            CreateHud();
+
+            _aiPreJamCursor = 0;
+            ResetRound();
+        }
+
+        private void EnsureCameraAndLight()
+        {
+            Camera cam = Camera.main;
+            if (cam == null) cam = Object.FindFirstObjectByType<Camera>();
+            if (cam == null)
+            {
+                GameObject camObject = new GameObject("Derby Camera");
+                camObject.tag = "MainCamera";
+                cam = camObject.AddComponent<Camera>();
+            }
+
+            _camera = cam;
+            _camera.orthographic = true;
+            _camera.nearClipPlane = 0.3f;
+            _camera.farClipPlane = 150f;
+            _camera.clearFlags = CameraClearFlags.SolidColor;
+            _camera.backgroundColor = new Color(0.045f, 0.05f, 0.065f, 1f);
+            _camera.transform.rotation = Quaternion.Euler(DerbyConstants.CameraTiltDegrees, 0f, 0f);
+            _camera.transform.position = new Vector3(0f, 0f, 0f) - _camera.transform.forward * DerbyConstants.CameraDistance;
+            FitCamera();
+
+            bool hasListener = _camera.GetComponent<AudioListener>() != null;
+            if (!hasListener) hasListener = Object.FindFirstObjectByType<AudioListener>() != null;
+            if (!hasListener) _camera.gameObject.AddComponent<AudioListener>();
+
+            Light light = Object.FindFirstObjectByType<Light>();
+            if (light == null)
+            {
+                GameObject lightObject = new GameObject("Derby Light");
+                light = lightObject.AddComponent<Light>();
+            }
+            light.type = LightType.Directional;
+            light.transform.rotation = Quaternion.Euler(52f, -28f, 0f);
+            light.color = Color.white;
+            light.intensity = 1.2f;
+            light.shadows = LightShadows.None;
+            light.enabled = true;
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.42f, 0.44f, 0.5f, 1f);
+        }
+
+        private void FitCamera()
+        {
+            if (_camera == null) return;
+            float aspect = Mathf.Max(0.5f, _camera.aspect);
+            _camera.orthographicSize = Mathf.Max(DerbyConstants.CameraMinOrthoSize, 23f / aspect);
+        }
+
+        private void BuildWorld()
+        {
+            GameObject world = new GameObject("DerbyWorld");
+            _worldRoot = world.transform;
+
+            Material floorMaterial = DerbyVisuals.CreateMaterial("Floor", new Color(0.075f, 0.08f, 0.1f), false);
+            Material infieldMaterial = DerbyVisuals.CreateMaterial("Infield", new Color(0.17f, 0.19f, 0.25f), false);
+            Material trackMaterial = DerbyVisuals.CreateMaterial("Track", new Color(0.34f, 0.38f, 0.47f), false);
+            Material boundaryMaterial = DerbyVisuals.CreateMaterial("BoundaryLine", new Color(0.88f, 0.9f, 0.95f), true);
+            Material pivotLineMaterial = DerbyVisuals.CreateMaterial("PivotLine", new Color(0.95f, 0.96f, 1f), true);
+            Material jammerLineMaterial = DerbyVisuals.CreateMaterial("JammerLine", new Color(1f, 0.82f, 0.25f), true);
+
+            DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Cube,
+                "Floor",
+                _worldRoot,
+                new Vector3(0f, -0.1f, 0f),
+                new Vector3(80f, 0.12f, 60f),
+                floorMaterial);
+
+            GameObject trackObject = new GameObject("TrackRing");
+            trackObject.transform.SetParent(_worldRoot, false);
+            MeshFilter trackFilter = trackObject.AddComponent<MeshFilter>();
+            trackFilter.sharedMesh = DerbyVisuals.CreateTrackRingMesh(_track, 0f, 160);
+            trackObject.AddComponent<MeshRenderer>().sharedMaterial = trackMaterial;
+
+            GameObject infieldObject = new GameObject("Infield");
+            infieldObject.transform.SetParent(_worldRoot, false);
+            MeshFilter infieldFilter = infieldObject.AddComponent<MeshFilter>();
+            infieldFilter.sharedMesh = DerbyVisuals.CreateInfieldMesh(_track, -0.02f, 160);
+            infieldObject.AddComponent<MeshRenderer>().sharedMaterial = infieldMaterial;
+
+            BuildBoundaryLine("OuterBoundary", DerbyConstants.TrackHalfWidth, boundaryMaterial);
+            BuildBoundaryLine("InnerBoundary", -DerbyConstants.TrackHalfWidth, boundaryMaterial);
+            BuildAcrossTrackLine("PivotStartLine", 0f, pivotLineMaterial, 0.16f);
+            BuildAcrossTrackLine("JammerStartLine", _track.Length - DerbyConstants.JammerLineBehindPivot, jammerLineMaterial, 0.13f);
+
+            Material lineGold = DerbyVisuals.CreateMaterial("PlayLink", new Color(1f, 0.86f, 0.3f), true);
+            Material lineGhastly = DerbyVisuals.CreateMaterial("WhipLinkGhastly", DerbyConstants.GhastlyColor, true);
+            Material lineCryptids = DerbyVisuals.CreateMaterial("WhipLinkCryptids", DerbyConstants.CryptidsColor, true);
+
+            _wallLines = new LineRenderer[2];
+            _whipLines = new LineRenderer[2];
+            for (int t = 0; t < 2; t++)
+            {
+                _wallLines[t] = DerbyVisuals.CreateLine("WallLink_" + t, _worldRoot, lineGold, 0.07f, false, 2);
+                _whipLines[t] = DerbyVisuals.CreateLine("WhipLink_" + t, _worldRoot, t == 0 ? lineGhastly : lineCryptids, 0.09f, false, 2);
+                _wallLines[t].enabled = false;
+                _whipLines[t].enabled = false;
+            }
+        }
+
+        private void BuildBoundaryLine(string name, float lateral, Material material)
+        {
+            const int samples = 160;
+            LineRenderer line = DerbyVisuals.CreateLine(name, _worldRoot, material, 0.14f, true, samples);
+            for (int i = 0; i < samples; i++)
+            {
+                float s = _track.Length * i / samples;
+                Vector3 p = _track.PositionAt(s, lateral);
+                line.SetPosition(i, new Vector3(p.x, 0.022f, p.z));
+            }
+        }
+
+        private void BuildAcrossTrackLine(string name, float unwrappedS, Material material, float width)
+        {
+            LineRenderer line = DerbyVisuals.CreateLine(name, _worldRoot, material, width, false, 2);
+            Vector3 a = _track.PositionAt(unwrappedS, -DerbyConstants.TrackHalfWidth);
+            Vector3 b = _track.PositionAt(unwrappedS, DerbyConstants.TrackHalfWidth);
+            line.SetPosition(0, new Vector3(a.x, 0.026f, a.z));
+            line.SetPosition(1, new Vector3(b.x, 0.026f, b.z));
+        }
+
+        private void CreateSkaters()
+        {
+            GameObject skatersRoot = new GameObject("Skaters");
+            skatersRoot.transform.SetParent(_worldRoot, false);
+
+            _teamSkaters = new Skater[2][];
+            for (int t = 0; t < 2; t++)
+            {
+                _teamSkaters[t] = new Skater[5];
+                TeamId team = (TeamId)t;
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    SkaterRole role = slot == 0 ? SkaterRole.Jammer : (slot == 1 ? SkaterRole.Pivot : SkaterRole.Blocker);
+                    int formationSlot = slot == 0 ? -1 : slot - 1;
+
+                    GameObject go = new GameObject(DerbyConstants.TeamName(team) + "_" + SkaterNames[t][slot]);
+                    go.transform.SetParent(skatersRoot.transform, false);
+                    Skater skater = go.AddComponent<Skater>();
+                    skater.Initialize(
+                        this,
+                        _track,
+                        _camera,
+                        team,
+                        role,
+                        SkaterNames[t][slot],
+                        SkaterSpecies[t][slot],
+                        slot,
+                        formationSlot);
+                    _teamSkaters[t][slot] = skater;
+                }
+            }
+        }
+
+        private void CreateHud()
+        {
+            GameObject hudObject = new GameObject("DerbyHUD");
+            DerbyHud hud = hudObject.AddComponent<DerbyHud>();
+            hud.Initialize(this);
+        }
+
+        // ---------- Round and jam flow ----------
+        public void ResetRound()
+        {
+            _state = JamState.PreJam;
+            _endReason = JamEndReason.None;
+            _timeLeft = DerbyConstants.JamSeconds;
+            _preJamTimeLeft = DerbyConstants.PreJamSeconds;
+            _score[0] = 0;
+            _score[1] = 0;
+            _leadTeam = -1;
+            _controlledSlot = 0;
+            _manualSwitchGrace = 0f;
+            _autoSwitchTimer = 0f;
+            _noLeadWarnTimer = 0f;
+            _aiPlayTimer = DerbyConstants.AiPlayThinkInterval;
+            _bannerQueue.Clear();
+            _currentBanner = string.Empty;
+            _currentBannerColor = Color.white;
+            _bannerTimer = 0f;
+
+            for (int t = 0; t < 2; t++)
+            {
+                TeamId team = (TeamId)t;
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    Skater skater = _teamSkaters[t][slot];
+                    skater.SetSelected(false);
+                    skater.ResetToStart(StartS[t, slot], StartLateral[t, slot]);
+                }
+
+                _plays[t].ClearActive();
+                _plays[t].Queued = PlayType.None;
+                _plays[t].CooldownLeft = 0f;
+            }
+
+            // The AI queues a different play before each whistle: Wall, Whip, Waterfall.
+            _aiPreJamCursor = (_aiPreJamCursor % 3) + 1;
+            _plays[(int)TeamId.Cryptids].Queued = (PlayType)_aiPreJamCursor;
+
+            UpdatePack();
+            ResetJammerTrackers();
+            UpdateSelectionVisual();
+
+            Debug.Log("Derby of the Damned: new jam ready.");
+        }
+
+        private void StartJam()
+        {
+            _state = JamState.Jam;
+            _timeLeft = DerbyConstants.JamSeconds;
+            _aiPlayTimer = DerbyConstants.AiPlayThinkInterval;
+            AddBanner("SKATE!", Color.white);
+
+            for (int t = 0; t < 2; t++)
+            {
+                TeamPlayState play = _plays[t];
+                if (play.Queued == PlayType.None) continue;
+                PlayType queued = play.Queued;
+                play.Queued = PlayType.None;
+                TryStartPlay((TeamId)t, queued);
+            }
+
+            Debug.Log("Derby of the Damned: jam started.");
+        }
+
+        private void EndJam(JamEndReason reason)
+        {
+            if (_state == JamState.RoundOver) return;
+
+            _state = JamState.RoundOver;
+            _endReason = reason;
+            _timeLeft = Mathf.Max(0f, _timeLeft);
+
+            for (int t = 0; t < 2; t++)
+            {
+                _plays[t].ClearActive();
+                _plays[t].Queued = PlayType.None;
+                _plays[t].CooldownLeft = 0f;
+            }
+
+            for (int t = 0; t < 2; t++)
+            {
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    _teamSkaters[t][slot].Tick(0f, new SkaterInput(), true);
+                }
+            }
+
+            ShowBannerNow(
+                reason == JamEndReason.CalledOff ? "JAM CALLED OFF" : "TIME EXPIRED",
+                reason == JamEndReason.CalledOff ? Color.white : new Color(1f, 0.72f, 0.35f));
+
+            if (reason == JamEndReason.CalledOff)
+            {
+                PlayerTeamLeadCallOffCount++;
+            }
+
+            Debug.Log("Derby of the Damned: jam over (" + reason + "). Ghastly " + ScoreGhastly + " - " + ScoreCryptids + " Cryptids.");
+        }
+
+        /// <summary>Diagnostic counter, not shown in the HUD.</summary>
+        public int PlayerTeamLeadCallOffCount { get; private set; }
+
+        private void ResetJammerTrackers()
+        {
+            for (int t = 0; t < 2; t++)
+            {
+                TeamId team = (TeamId)t;
+                TeamId opposing = Other(team);
+                Skater jammer = GetJammer(team);
+                JammerTracker tracker = _trackers[t];
+                tracker.Trip = 0;
+                tracker.TripPassCount = 0;
+
+                for (int i = 0; i < 4; i++)
+                {
+                    Skater opponent = GetSkater(opposing, i + 1);
+                    tracker.InitialPassed[i] = false;
+                    tracker.PassedThisTrip[i] = false;
+                    tracker.PrevRel[i] = jammer.UnwrappedS - opponent.UnwrappedS;
+                }
+            }
+        }
+
+        private static TeamId Other(TeamId team)
+        {
+            return team == TeamId.Ghastly ? TeamId.Cryptids : TeamId.Ghastly;
+        }
+
+        // ---------- Frame update ----------
+        private void Update()
+        {
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (dt <= 0f) return;
+
+            UpdateBannerTimer(dt);
+            _noLeadWarnTimer = Mathf.Max(0f, _noLeadWarnTimer - dt);
+            _manualSwitchGrace = Mathf.Max(0f, _manualSwitchGrace - dt);
+
+            if (_state == JamState.RoundOver)
+            {
+                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.R))
+                {
+                    ResetRound();
+                }
+                return;
+            }
+
+            if (_state == JamState.PreJam)
+            {
+                _preJamTimeLeft -= dt;
+                HandleTabSwitch();
+                HandlePlayKeys();
+                for (int t = 0; t < 2; t++)
+                {
+                    for (int slot = 0; slot < 5; slot++)
+                    {
+                        _teamSkaters[t][slot].Tick(dt, new SkaterInput(), true);
+                    }
+                }
+                if (_preJamTimeLeft <= 0f)
+                {
+                    _preJamTimeLeft = 0f;
+                    StartJam();
+                }
+                return;
+            }
+
+            // Jam is live.
+            _timeLeft -= dt;
+            if (_timeLeft <= 0f)
+            {
+                _timeLeft = 0f;
+                EndJam(JamEndReason.TimeExpired);
+                return;
+            }
+
+            HandleTabSwitch();
+            HandleAutoSwitch(dt);
+            HandlePlayKeys();
+            if (Input.GetKeyDown(KeyCode.Q)) TryPlayerCallOff();
+            if (_state != JamState.Jam) return;
+
+            UpdatePack();
+            UpdatePlayTimers(dt);
+            UpdateAutoPlayCalling(dt);
+
+            for (int t = 0; t < 2; t++)
+            {
+                TeamId team = (TeamId)t;
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    Skater skater = _teamSkaters[t][slot];
+                    SkaterInput input;
+                    if (team == PlayerTeam && slot == _controlledSlot)
+                    {
+                        input = ReadPlayerInput();
+                    }
+                    else
+                    {
+                        input = SkaterAI.Think(this, _track, skater);
+                    }
+                    skater.Tick(dt, input, false);
+                }
+            }
+
+            ResolveCollisions();
+            UpdatePack();
+            UpdateJammerPasses();
+
+            if (_timeLeft <= 0f)
+            {
+                _timeLeft = 0f;
+                EndJam(JamEndReason.TimeExpired);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            FitCamera();
+            UpdatePlayLines();
+        }
+
+        private SkaterInput ReadPlayerInput()
+        {
+            SkaterInput input = new SkaterInput();
+
+            bool up = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow);
+            bool down = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
+            bool left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
+            bool right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
+
+            input.Throttle = (up ? 1f : 0f) - (down ? 1f : 0f);
+            input.Steer = (right ? 1f : 0f) - (left ? 1f : 0f);
+            input.DashPressed = Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
+            input.BlockPressed = Input.GetKeyDown(KeyCode.Space);
+            input.AllowReverse = false;
+            return input;
+        }
+
+        // ---------- Control switching ----------
+        private void HandleTabSwitch()
+        {
+            if (!Input.GetKeyDown(KeyCode.Tab)) return;
+
+            _controlledSlot = (_controlledSlot + 1) % 5;
+            _manualSwitchGrace = DerbyConstants.ManualSwitchGrace;
+            _autoSwitchTimer = 0f;
+            UpdateSelectionVisual();
+        }
+
+        private void HandleAutoSwitch(float dt)
+        {
+            if (_manualSwitchGrace > 0f)
+            {
+                _autoSwitchTimer = 0f;
+                return;
+            }
+
+            Skater current = ControlledSkater;
+            // The user keeps the jammer. Auto switch only helps a blocker or pivot
+            // who has fallen out of the action.
+            if (current.Role == SkaterRole.Jammer)
+            {
+                _autoSwitchTimer = 0f;
+                return;
+            }
+
+            float currentDistance = Mathf.Abs(current.UnwrappedS - PackCenterUnwrapped);
+            Skater best = null;
+            float bestDistance = currentDistance;
+
+            for (int slot = 1; slot < 5; slot++)
+            {
+                if (slot == _controlledSlot) continue;
+                Skater mate = _teamSkaters[(int)PlayerTeam][slot];
+                float distance = Mathf.Abs(mate.UnwrappedS - PackCenterUnwrapped);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = mate;
+                }
+            }
+
+            bool shouldSwitch =
+                currentDistance > DerbyConstants.AutoSwitchMinDistance &&
+                best != null &&
+                bestDistance < currentDistance - DerbyConstants.AutoSwitchAdvantage;
+
+            if (shouldSwitch)
+            {
+                _autoSwitchTimer += dt;
+                if (_autoSwitchTimer >= DerbyConstants.AutoSwitchDelay)
+                {
+                    _controlledSlot = best.TeamSlot;
+                    _autoSwitchTimer = 0f;
+                    UpdateSelectionVisual();
+                }
+            }
+            else
+            {
+                _autoSwitchTimer = 0f;
+            }
+        }
+
+        private void UpdateSelectionVisual()
+        {
+            for (int slot = 0; slot < 5; slot++)
+            {
+                _teamSkaters[(int)PlayerTeam][slot].SetSelected(slot == _controlledSlot);
+            }
+        }
+
+        // ---------- Pack, blocking, collisions ----------
+        private void UpdatePack()
+        {
+
+            // The pack is the largest cluster of non-jammers. Pick the candidate
+            // whose neighborhood (PackClusterRadius along the track) holds the most blockers.
+            float bestCenter = PackCenterUnwrapped;
+            int bestCount = -1;
+
+            for (int t = 0; t < 2; t++)
+            {
+                for (int slot = 1; slot < 5; slot++)
+                {
+                    float candidate = _teamSkaters[t][slot].UnwrappedS;
+                    float sum = 0f;
+                    int count = 0;
+                    for (int t2 = 0; t2 < 2; t2++)
+                    {
+                        for (int slot2 = 1; slot2 < 5; slot2++)
+                        {
+                            float other = _teamSkaters[t2][slot2].UnwrappedS;
+                            if (Mathf.Abs(other - candidate) <= DerbyConstants.PackClusterRadius)
+                            {
+                                sum += other;
+                                count++;
+                            }
+                        }
+                    }
+
+                    if (count > bestCount)
+                    {
+                        bestCount = count;
+                        bestCenter = count > 0 ? sum / count : candidate;
+                    }
+                }
+            }
+
+            PackCenterUnwrapped = bestCenter;
+            PackMemberCount = bestCount;
+        }
+
+        public bool IsInPack(Skater skater)
+        {
+            if (skater == null) return false;
+            return Mathf.Abs(skater.UnwrappedS - PackCenterUnwrapped) <= DerbyConstants.PackHalfLength;
+        }
+
+        /// <summary>Called by a skater when the block key or AI block fires.</summary>
+        public void TryBlock(Skater blocker)
+        {
+            if (_state != JamState.Jam) return;
+            if (blocker == null || blocker.Role == SkaterRole.Jammer) return;
+            if (blocker.BlockCooldown > 0f) return;
+            if (!IsInPack(blocker)) return;
+
+            blocker.StartBlockCooldown();
+
+            TeamId opposing = Other(blocker.Team);
+            Skater best = null;
+            float bestDistanceSq = DerbyConstants.BlockRange * DerbyConstants.BlockRange;
+
+            for (int slot = 0; slot < 5; slot++)
+            {
+                Skater target = _teamSkaters[(int)opposing][slot];
+                Vector3 delta = target.GroundPosition - blocker.GroundPosition;
+                float distanceSq = delta.sqrMagnitude;
+                if (distanceSq <= bestDistanceSq)
+                {
+                    bestDistanceSq = distanceSq;
+                    best = target;
+                }
+            }
+
+            if (best == null) return;
+
+            Vector3 pushDirection = best.GroundPosition - blocker.GroundPosition;
+            pushDirection.y = 0f;
+            if (pushDirection.sqrMagnitude < 0.0001f)
+            {
+                pushDirection = blocker.Forward;
+            }
+            pushDirection.Normalize();
+
+            bool targetIsJammer = best.Role == SkaterRole.Jammer;
+            float strengthScale = Mathf.Clamp(0.9f + Mathf.Max(0f, blocker.Speed) * 0.035f, 0.9f, 1.2f);
+            float impulse = (targetIsJammer ? DerbyConstants.BlockImpulseJammer : DerbyConstants.BlockImpulseOther) * strengthScale;
+
+            best.ReceiveBlock(
+                pushDirection * impulse,
+                targetIsJammer ? DerbyConstants.BlockSlowJammer : DerbyConstants.BlockSlowOther);
+            blocker.AddImpulse(-pushDirection * 0.45f);
+        }
+
+        private void ResolveCollisions()
+        {
+            float minDistance = DerbyConstants.SkaterMinSeparation;
+
+            for (int iteration = 0; iteration < 2; iteration++)
+            {
+                for (int ta = 0; ta < 2; ta++)
+                {
+                    for (int sa = 0; sa < 5; sa++)
+                    {
+                        Skater a = _teamSkaters[ta][sa];
+                        for (int tb = ta; tb < 2; tb++)
+                        {
+                            int firstSb = tb == ta ? sa + 1 : 0;
+                            for (int sb = firstSb; sb < 5; sb++)
+                            {
+                                Skater b = _teamSkaters[tb][sb];
+                                Vector3 delta = b.GroundPosition - a.GroundPosition;
+                                float distance = delta.magnitude;
+                                if (distance >= minDistance) continue;
+
+                                Vector3 normal;
+                                if (distance > 0.0001f)
+                                {
+                                    normal = delta / distance;
+                                }
+                                else
+                                {
+                                    normal = new Vector3(1f, 0f, 0f);
+                                    distance = 0f;
+                                }
+
+                                float penetration = minDistance - distance;
+                                a.ShiftOnTrack(-normal * (penetration * 0.5f));
+                                b.ShiftOnTrack(normal * (penetration * 0.5f));
+
+                                if (iteration == 0)
+                                {
+                                    Vector3 relativeVelocity = b.Velocity - a.Velocity;
+                                    float alongNormal = Vector3.Dot(relativeVelocity, normal);
+                                    if (alongNormal < 0f)
+                                    {
+                                        float bump = -alongNormal * 0.45f + 0.15f;
+                                        a.AddImpulse(-normal * bump);
+                                        b.AddImpulse(normal * bump);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- Jammer passes and scoring ----------
+        private void UpdateJammerPasses()
+        {
+            int[] pointsThisFrame = new int[2];
+
+            for (int t = 0; t < 2; t++)
+            {
+                TeamId team = (TeamId)t;
+                TeamId opposing = Other(team);
+                Skater jammer = GetJammer(team);
+                JammerTracker tracker = _trackers[t];
+
+                for (int i = 0; i < 4; i++)
+                {
+                    Skater opponent = GetSkater(opposing, i + 1);
+                    float relative = jammer.UnwrappedS - opponent.UnwrappedS;
+                    float previous = tracker.PrevRel[i];
+
+                    // A physical pass happens every time relative progress crosses a
+                    // multiple of one track length: rel = 0 on the first pass, then
+                    // rel = trackLength on the next lap, and so on. Tier is that lap count.
+                    int previousTier = Mathf.FloorToInt(previous / _track.Length);
+                    int tier = Mathf.FloorToInt(relative / _track.Length);
+
+                    if (tier > previousTier)
+                    {
+                        // The jammer just passed this opponent.
+                        if (tracker.Trip == 0)
+                        {
+                            tracker.InitialPassed[i] = true;
+                            if (AllTrue(tracker.InitialPassed, 4))
+                            {
+                                tracker.Trip = 1;
+                                tracker.TripPassCount = 0;
+                                ClearFlags(tracker.PassedThisTrip);
+
+                                if (_leadTeam < 0)
+                                {
+                                    _leadTeam = t;
+                                    AddBanner("LEAD JAMMER - " + DerbyConstants.TeamName(team).ToUpper(), DerbyConstants.JammerMarkerColor);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            if (!tracker.PassedThisTrip[i])
+                            {
+                                tracker.PassedThisTrip[i] = true;
+                                tracker.TripPassCount++;
+                                _score[t]++;
+                                pointsThisFrame[t]++;
+
+                                if (AllTrue(tracker.PassedThisTrip, 4))
+                                {
+                                    tracker.Trip++;
+                                    tracker.TripPassCount = 0;
+                                    ClearFlags(tracker.PassedThisTrip);
+                                }
+                            }
+                        }
+                    }
+                    else if (tier < previousTier)
+                    {
+                        // The opponent got back ahead. On the initial trip that blocker
+                        // must be passed cleanly again. On a scoring trip the point
+                        // already earned for this blocker stays earned.
+                        if (tracker.Trip == 0)
+                        {
+                            tracker.InitialPassed[i] = false;
+                        }
+                    }
+
+                    tracker.PrevRel[i] = relative;
+                }
+            }
+
+            for (int t = 0; t < 2; t++)
+            {
+                if (pointsThisFrame[t] > 0)
+                {
+                    AddBanner(
+                        "POINT +" + pointsThisFrame[t] + " - " + DerbyConstants.TeamName((TeamId)t).ToUpper(),
+                        DerbyConstants.TeamColor((TeamId)t));
+                }
+            }
+        }
+
+        private static bool AllTrue(bool[] flags, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (!flags[i]) return false;
+            }
+            return true;
+        }
+
+        private static void ClearFlags(bool[] flags)
+        {
+            for (int i = 0; i < flags.Length; i++) flags[i] = false;
+        }
+
+        // ---------- Banners ----------
+        public void AddBanner(string text, Color color)
+        {
+            BannerEvent banner = new BannerEvent();
+            banner.Text = text;
+            banner.Color = color;
+            _bannerQueue.Enqueue(banner);
+        }
+
+        private void ShowBannerNow(string text, Color color)
+        {
+            _bannerQueue.Clear();
+            _currentBanner = text;
+            _currentBannerColor = color;
+            _bannerTimer = DerbyConstants.BannerSeconds + 0.4f;
+        }
+
+        private void UpdateBannerTimer(float dt)
+        {
+            if (_bannerTimer > 0f)
+            {
+                _bannerTimer -= dt;
+                if (_bannerTimer > 0f) return;
+            }
+
+            if (_bannerQueue.Count > 0)
+            {
+                BannerEvent next = _bannerQueue.Dequeue();
+                _currentBanner = next.Text;
+                _currentBannerColor = next.Color;
+                _bannerTimer = DerbyConstants.BannerSeconds;
+            }
+            else
+            {
+                _currentBanner = string.Empty;
+                _bannerTimer = 0f;
+            }
+        }
+
+        // ---------- Playbook ----------
+        private void HandlePlayKeys()
+        {
+            PlayType wanted = PlayType.None;
+            if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) wanted = PlayType.Wall;
+            else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) wanted = PlayType.Whip;
+            else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) wanted = PlayType.Waterfall;
+
+            if (wanted == PlayType.None) return;
+
+            TeamPlayState play = _plays[(int)PlayerTeam];
+            if (_state == JamState.PreJam)
+            {
+                play.Queued = wanted;
+                AddBanner("PLAY QUEUED: " + DerbyConstants.PlayName(wanted), DerbyConstants.TeamColor(PlayerTeam));
+                return;
+            }
+
+            if (_state != JamState.Jam) return;
+
+            if (play.Active != PlayType.None)
+            {
+                AddBanner("PLAY ALREADY ACTIVE", new Color(0.8f, 0.82f, 0.86f));
+                return;
+            }
+            if (play.CooldownLeft > 0f)
+            {
+                AddBanner("PLAY NOT READY", new Color(0.8f, 0.82f, 0.86f));
+                return;
+            }
+
+            TryStartPlay(PlayerTeam, wanted);
+        }
+
+        /// <summary>
+        /// Start a play now, or queue it before the whistle. Returns false when the
+        /// play cannot start (busy, cooling down, or no valid teammate for the job).
+        /// </summary>
+        public bool TryStartPlay(TeamId team, PlayType play)
+        {
+            if (play == PlayType.None) return false;
+            TeamPlayState state = _plays[(int)team];
+
+            if (state.Active != PlayType.None || state.CooldownLeft > 0f) return false;
+
+            if (_state == JamState.PreJam)
+            {
+                state.Queued = play;
+                return true;
+            }
+            if (_state != JamState.Jam) return false;
+
+            bool started = ActivatePlay(team, state, play);
+            if (!started && team == PlayerTeam)
+            {
+                AddBanner("PLAY NOT AVAILABLE: " + DerbyConstants.PlayName(play), new Color(0.85f, 0.75f, 0.6f));
+            }
+            return started;
+        }
+
+        private bool ActivatePlay(TeamId team, TeamPlayState state, PlayType play)
+        {
+            if (play == PlayType.Wall)
+            {
+                Skater[] pair = FindNearestNonJammers(team, 2, true);
+                if (pair == null || pair.Length < 2) return false;
+
+                state.Active = PlayType.Wall;
+                state.ActiveTimeLeft = DerbyConstants.WallDuration;
+                state.WallA = pair[0];
+                state.WallB = pair[1];
+                return true;
+            }
+
+            if (play == PlayType.Whip)
+            {
+                Skater jammer = GetJammer(team);
+                if (jammer == null) return false;
+                Skater whipper = FindNearestNonJammer(team, jammer.UnwrappedS, true);
+                if (whipper == null) return false;
+
+                // Whip is immediate: the nearest eligible blocker slings the jammer
+                // forward right away. The tether is drawn while the play flashes.
+                state.Active = PlayType.Whip;
+                state.WhipBlocker = whipper;
+                state.WhipConnected = false;
+                state.ActiveTimeLeft = DerbyConstants.WhipFlashSeconds;
+                TriggerWhip(team, state);
+                return true;
+            }
+
+            if (play == PlayType.Waterfall)
+            {
+                Skater opposingJammer = GetJammer(Other(team));
+                if (opposingJammer == null) return false;
+                Skater blocker = FindWaterfallBlocker(team, opposingJammer);
+                if (blocker == null) return false;
+
+                state.Active = PlayType.Waterfall;
+                state.WaterfallBlocker = blocker;
+                state.WaterfallConnected = false;
+                state.ActiveTimeLeft = DerbyConstants.WaterfallDuration;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Non-jammer teammates, excluding the player-controlled skater when asked.</summary>
+        private Skater[] FindNearestNonJammers(TeamId team, int count, bool excludeControlled)
+        {
+            List<Skater> candidates = new List<Skater>();
+            Skater reference = GetJammer(Other(team));
+            float referenceS = reference != null ? reference.UnwrappedS : PackCenterUnwrapped;
+
+            for (int slot = 1; slot < 5; slot++)
+            {
+                Skater mate = _teamSkaters[(int)team][slot];
+                if (excludeControlled && team == PlayerTeam && mate == ControlledSkater) continue;
+                candidates.Add(mate);
+            }
+
+            if (candidates.Count < count) return null;
+
+            candidates.Sort(delegate(Skater a, Skater b)
+            {
+                float da = Mathf.Abs(a.UnwrappedS - referenceS);
+                float db = Mathf.Abs(b.UnwrappedS - referenceS);
+                return da.CompareTo(db);
+            });
+
+            Skater[] result = new Skater[count];
+            for (int i = 0; i < count; i++) result[i] = candidates[i];
+            return result;
+        }
+
+        private Skater FindNearestNonJammer(TeamId team, float referenceS, bool excludeControlled)
+        {
+            Skater best = null;
+            float bestDistance = float.MaxValue;
+
+            for (int slot = 1; slot < 5; slot++)
+            {
+                Skater mate = _teamSkaters[(int)team][slot];
+                if (excludeControlled && team == PlayerTeam && mate == ControlledSkater) continue;
+                float distance = Mathf.Abs(mate.UnwrappedS - referenceS);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = mate;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>A Waterfall blocker must start in front of the opposing jammer and within 9 m.</summary>
+        private Skater FindWaterfallBlocker(TeamId team, Skater opposingJammer)
+        {
+            Skater best = null;
+            float bestCost = float.MaxValue;
+
+            for (int slot = 1; slot < 5; slot++)
+            {
+                Skater mate = _teamSkaters[(int)team][slot];
+                if (team == PlayerTeam && mate == ControlledSkater) continue;
+
+                float ahead = DerbyTrack.WrapDelta(mate.UnwrappedS - opposingJammer.UnwrappedS, _track.Length);
+                if (ahead < 0.4f || ahead > 9f) continue;
+
+                // Prefer a blocker who is both close ahead and in a similar lane, so the
+                // short backward charge has a good chance to meet the jammer.
+                float cost = ahead + 2.0f * Mathf.Abs(mate.Lateral - opposingJammer.Lateral);
+                if (cost < bestCost)
+                {
+                    bestCost = cost;
+                    best = mate;
+                }
+            }
+            return best;
+        }
+
+        private void UpdatePlayTimers(float dt)
+        {
+            for (int t = 0; t < 2; t++)
+            {
+                TeamPlayState state = _plays[t];
+                TeamId team = (TeamId)t;
+
+                if (state.Active != PlayType.None)
+                {
+                    state.ActiveTimeLeft -= dt;
+
+                    if (state.Active == PlayType.Wall)
+                    {
+                        UpdateWall(team, state, dt);
+                    }
+                    else if (state.Active == PlayType.Waterfall)
+                    {
+                        if (!state.WaterfallConnected) CheckWaterfallContact(team, state);
+                    }
+
+                    if (state.Active != PlayType.None && state.ActiveTimeLeft <= 0f)
+                    {
+                        EndActivePlay(team, state);
+                    }
+                }
+
+                if (state.Active == PlayType.None && state.CooldownLeft > 0f)
+                {
+                    state.CooldownLeft = Mathf.Max(0f, state.CooldownLeft - dt);
+                }
+            }
+        }
+
+        private void UpdateWall(TeamId team, TeamPlayState state, float dt)
+        {
+            Skater a = state.WallA;
+            Skater b = state.WallB;
+            if (a == null || b == null)
+            {
+                EndActivePlay(team, state);
+                return;
+            }
+
+            Vector3 delta = b.GroundPosition - a.GroundPosition;
+            float distance = delta.magnitude;
+
+            if (distance > DerbyConstants.WallBreakDistance)
+            {
+                EndActivePlay(team, state);
+                AddBanner("WALL BROKEN", new Color(0.8f, 0.82f, 0.86f));
+                return;
+            }
+
+            if (distance > 0.001f)
+            {
+                // A spring pulls the two blockers toward the ideal lane width, and pushes
+                // them apart if they get too close.
+                Vector3 direction = delta / distance;
+                float error = distance - DerbyConstants.WallSpringIdeal;
+                float strength = Mathf.Clamp(error * DerbyConstants.WallSpringStrength, -2.5f, 2.5f);
+                Vector3 change = direction * (strength * dt);
+                a.AddTetherVelocity(change);
+                b.AddTetherVelocity(-change);
+            }
+        }
+
+        private void TriggerWhip(TeamId team, TeamPlayState state)
+        {
+            if (state.WhipConnected) return;
+            Skater jammer = GetJammer(team);
+            Skater whipper = state.WhipBlocker;
+            if (jammer == null || whipper == null)
+            {
+                EndActivePlay(team, state);
+                return;
+            }
+
+            state.WhipConnected = true;
+            state.ActiveTimeLeft = DerbyConstants.WhipFlashSeconds;
+
+            Vector3 forward = jammer.Forward;
+            jammer.AddSpeedBurst(
+                DerbyConstants.WhipSpeedBoost,
+                DerbyConstants.WhipMaxMultiplier,
+                DerbyConstants.WhipBoostSeconds,
+                forward * DerbyConstants.WhipImpulse);
+            whipper.AddImpulse(-forward * 1.0f);
+
+            AddBanner(DerbyConstants.TeamName(team).ToUpper() + " WHIP!", DerbyConstants.TeamColor(team));
+        }
+
+        private void CheckWaterfallContact(TeamId team, TeamPlayState state)
+        {
+            Skater jammer = GetJammer(Other(team));
+            Skater blocker = state.WaterfallBlocker;
+            if (jammer == null || blocker == null)
+            {
+                EndActivePlay(team, state);
+                return;
+            }
+
+            float distance = Vector3.Distance(jammer.GroundPosition, blocker.GroundPosition);
+            if (distance <= DerbyConstants.WaterfallContactRange)
+            {
+                TriggerWaterfall(team, state, jammer, blocker);
+            }
+        }
+
+        private void TriggerWaterfall(TeamId team, TeamPlayState state, Skater jammer, Skater blocker)
+        {
+            if (state.WaterfallConnected) return;
+
+            state.WaterfallConnected = true;
+            state.ActiveTimeLeft = DerbyConstants.WaterfallFlashSeconds;
+
+            Vector3 pushDirection = -_track.TangentAt(jammer.TrackS);
+            jammer.ReceiveBlock(
+                pushDirection * DerbyConstants.WaterfallImpulse,
+                DerbyConstants.WaterfallSlowFactor);
+            blocker.ScaleSpeed(0.25f);
+            blocker.AddImpulse(-pushDirection * 0.9f);
+
+            AddBanner(DerbyConstants.TeamName(team).ToUpper() + " WATERFALL!", DerbyConstants.TeamColor(team));
+        }
+
+        private void EndActivePlay(TeamId team, TeamPlayState state)
+        {
+            state.ClearActive();
+            state.CooldownLeft = DerbyConstants.PlayCooldown;
+        }
+
+        // ---------- AI play calling ----------
+        private void UpdateAutoPlayCalling(float dt)
+        {
+            _aiPlayTimer -= dt;
+            if (_aiPlayTimer > 0f) return;
+            _aiPlayTimer = DerbyConstants.AiPlayThinkInterval;
+
+            TeamId team = TeamId.Cryptids;
+            TeamPlayState state = _plays[(int)team];
+            if (state.Active != PlayType.None || state.CooldownLeft > 0f) return;
+
+            Skater opposingJammer = GetJammer(PlayerTeam);
+            Skater ownJammer = GetJammer(team);
+            if (opposingJammer == null) return;
+
+            // Waterfall: a Cryptids blocker is just in front of the player's jammer.
+            if (opposingJammer.Speed > 2.0f)
+            {
+                Skater waterfall = FindWaterfallBlocker(team, opposingJammer);
+                if (waterfall != null)
+                {
+                    float ahead = DerbyTrack.WrapDelta(waterfall.UnwrappedS - opposingJammer.UnwrappedS, _track.Length);
+                    if (ahead >= 0.4f && ahead <= 5.0f)
+                    {
+                        if (TryStartPlay(team, PlayType.Waterfall)) return;
+                    }
+                }
+            }
+
+            // Whip: the Cryptids jammer is near a teammate blocker.
+            if (ownJammer != null)
+            {
+                Skater whipper = FindNearestNonJammer(team, ownJammer.UnwrappedS, false);
+                if (whipper != null)
+                {
+                    float distance = Vector3.Distance(ownJammer.GroundPosition, whipper.GroundPosition);
+                    if (distance <= 5.5f && ownJammer.Speed > 1.5f)
+                    {
+                        if (TryStartPlay(team, PlayType.Whip)) return;
+                    }
+                }
+            }
+
+            // Wall: the basic defensive play, available almost any time.
+            if (opposingJammer.Speed > 2.5f)
+            {
+                TryStartPlay(team, PlayType.Wall);
+            }
+        }
+
+        // ---------- Visual links for plays ----------
+        private void UpdatePlayLines()
+        {
+            if (_wallLines == null || _whipLines == null) return;
+
+            for (int t = 0; t < 2; t++)
+            {
+                TeamPlayState state = _plays[t];
+                TeamId team = (TeamId)t;
+
+                bool showWall = state.Active == PlayType.Wall && state.WallA != null && state.WallB != null;
+                _wallLines[t].enabled = showWall;
+                if (showWall)
+                {
+                    _wallLines[t].SetPosition(0, state.WallA.GroundPosition + Vector3.up * 1.35f);
+                    _wallLines[t].SetPosition(1, state.WallB.GroundPosition + Vector3.up * 1.35f);
+                }
+
+                Skater jammer = GetJammer(team);
+                bool showWhip = state.Active == PlayType.Whip && state.WhipConnected && state.WhipBlocker != null && jammer != null;
+                if (showWhip)
+                {
+                    float tetherDistance = Vector3.Distance(state.WhipBlocker.GroundPosition, jammer.GroundPosition);
+                    // Only draw the link when the blocker is close enough for the sling to read.
+                    showWhip = tetherDistance <= 10f;
+                }
+                _whipLines[t].enabled = showWhip;
+                if (showWhip)
+                {
+                    _whipLines[t].SetPosition(0, state.WhipBlocker.GroundPosition + Vector3.up * 1.3f);
+                    _whipLines[t].SetPosition(1, jammer.GroundPosition + Vector3.up * 1.3f);
+                }
+            }
+        }
+
+        private void TryPlayerCallOff()
+        {
+            if (_state != JamState.Jam) return;
+
+            if (_leadTeam != (int)PlayerTeam)
+            {
+                if (_noLeadWarnTimer <= 0f)
+                {
+                    AddBanner("NO LEAD JAMMER", new Color(0.82f, 0.82f, 0.86f));
+                    _noLeadWarnTimer = 0.9f;
+                }
+                return;
+            }
+
+            EndJam(JamEndReason.CalledOff);
+        }
+    }
+}
