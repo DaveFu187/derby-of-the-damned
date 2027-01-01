@@ -1,0 +1,220 @@
+# Derby of the Damned — First Playable Slice
+
+Monster roller derby in Unity 6. One flat oval rink, one jam of up to 2 minutes,
+two teams of five: **Ghastly Monsters** (the team you control) against **The Cryptids**.
+The look is graybox: capsule skaters, team colors, and big overhead role markers.
+
+Everything in the scene is built at runtime from C#. No prefabs, art, fonts, audio,
+extra packages or hand-written scene file are needed to play.
+
+> **Important:** Unity Editor was not available in the environment where this slice
+> was built. The C# compiled against a Unity API stand-in and passed a headless
+> simulation, but **Play mode in the real Unity Editor was not tested**. See
+> [What was and was not tested](#what-was-and-was-not-tested).
+
+## Requirements
+
+- Unity 6.7 installed through Unity Hub.
+- The project folder is the folder that contains `Assets/`, `Packages/` and `ProjectSettings/`.
+- The project uses the built-in render pipeline and legacy `UnityEngine.Input` only.
+  The package manifest has no Input System package, so the default legacy input is active.
+
+`ProjectSettings/ProjectVersion.txt` says `6000.7.0f1`. If your installed Unity 6.7 is a
+different patch release (for example `6000.7.2f1`), let Unity Hub open it with your
+Unity 6.7 and accept the editor's version-upgrade prompt.
+
+## Open and press Play on Dave's PC
+
+1. Open **Unity Hub**.
+2. Click **Add** and choose this project folder (the one with `Assets/`).
+3. Open it with **Unity 6.7**. Wait for the first import and script compile to finish.
+   The first import can take a minute. There are no external packages to download.
+4. In the Unity menu bar, click **Derby > Create Playable Scene**.
+   This creates `Assets/Scenes/DerbySlice.unity` with one `DerbyGame` object and adds
+   the scene to Build Settings. The scene file is generated; it is not shipped in the repo.
+   - Alternative: do not use the menu. Open any empty scene (or the default untitled
+     scene) and press Play. The startup hook builds the whole game at runtime.
+5. Press **Play** (the triangle button at the top of the editor).
+6. A 2.5-second pre-jam starts. Press **1**, **2** or **3** to queue a play. The jam
+   starts by itself at the whistle. Skate with **W A S D** or the arrow keys.
+7. At round over, press **Enter** or **R** to restart.
+
+The Game view should be set to a free aspect or 16:9. The camera fits the whole rink
+to the Game view size. The HUD fits a 1920x1080 layout, scales to the window, and keeps
+a virtual width of at least 1440 so narrow views do not overlap panels.
+
+If Play shows a compile error, check that the Unity Console has no old errors and that
+**Edit > Project Settings > Player > Active Input Handling** is **Input Manager (Old)**
+or **Both**. This slice uses `Input.GetKey`, not the new Input System package.
+
+## Controls
+
+| Action | Keys |
+| --- | --- |
+| Accelerate | `W` or `Up Arrow` |
+| Brake | `S` or `Down Arrow` |
+| Steer | `A` / `D` or `Left Arrow` / `Right Arrow` |
+| Juke dash (short speed burst) | `Left Shift` or `Right Shift` |
+| Block / tackle (pivot and blockers only, near the pack) | `Space` |
+| Switch controlled skater (cycles all five) | `Tab` |
+| Call / queue Wall | `1` (or keypad `1`) |
+| Call / queue Whip | `2` (or keypad `2`) |
+| Call / queue Waterfall | `3` (or keypad `3`) |
+| Call off the jam (Ghastly Monsters must have Lead Jammer) | `Q` |
+| Restart after round over | `Enter` or `R` |
+
+Notes:
+
+- **Q** calls off the jam for the Ghastly Monsters when their jammer has earned Lead
+  Jammer. It works no matter which Ghastly skater you currently control.
+- **Tab** switches manually. After `Tab`, auto-switch waits 4 seconds.
+- **Auto-switch:** if you control a blocker or pivot who is more than 8.5 m from the
+  pack, and a teammate is at least 4 m closer to the pack for 0.8 seconds, control
+  moves to that teammate. Control does not auto-switch away from your jammer.
+- **Space** does nothing for a jammer. A blocker or pivot can only block while in the
+  pack (engagement zone). The controlling panel says `IN PACK - CAN BLOCK` or
+  `OUT OF PACK - BLOCK DISABLED`.
+- At the pre-jam whistle, the play you queued starts automatically. During the jam,
+  pressing `1`, `2` or `3` starts the play immediately if the playbook is ready.
+
+## The slice at a glance
+
+**Teams**
+
+| Team | Slot 0: Jammer (star) | Slot 1: Pivot (double stripe) | Slot 2: Blocker | Slot 3: Blocker | Slot 4: Blocker |
+| --- | --- | --- | --- | --- | --- |
+| Ghastly Monsters (purple, player) | Frankie the Frankenstein's monster | Vladia the vampire | Gus the mummy | Gill the gill-man | Wisp the ghost |
+| The Cryptids (green, AI) | Ozzy the werewolf | Pickles the mothman | Abbot the bigfoot | Chip the chupacabra | Jersey the Jersey Devil |
+
+**Rink**
+
+- Flat oval track, 40.8 m x 18.8 m outer footprint. 22 m straights, 14 m centerline
+  curve diameter, 4.8 m skating lane. Counter-clockwise travel.
+- The white line is the pivot/start line. The gold line 2 m behind it is the jammer line.
+- All skaters are clamped inside the track edges. There are no out-of-bounds penalties
+  in this slice.
+
+**Rules implemented**
+
+- One jam, maximum 2:00. The jam clock does not run during the 2.5 s pre-jam.
+- Each team has 1 jammer (star), 1 pivot (double stripe) and 3 blockers. All skate
+  counter-clockwise.
+- Jammers start behind the pack. On a jammer's first trip, passing all four opposing
+  non-jammers (pivot plus three blockers) makes that jammer **Lead Jammer** for their
+  team. Lead is awarded once per jam. The first jammer to finish a clean initial pass
+  gets it. The initial trip scores no points.
+- A pass happens at the skaters' positions: the jammer's progress along the track
+  crosses the opponent's progress. If the opponent gets back in front during the
+  initial trip, that opponent must be passed cleanly again.
+- On later trips, each opposing non-jammer passed scores **1 point**. If the opposing
+  pivot counts like a blocker, a full lap of four opponents scores 4 points. If the
+  jammer loses a position during a scoring trip, the point for that opponent is not
+  paid twice in the same trip.
+- The **Lead Jammer's team** may call off the jam early with `Q` once their jammer has
+  Lead. The jam also ends at 0:00.
+- **Pack / engagement zone (simplified):** the pack is the largest cluster of
+  non-jammers, found with a 6.0 m cluster radius along the track. A pivot or blocker
+  may block only if they are within 6.5 m of the pack center. Blocking outside the zone
+  is ignored.
+- **Blocks:** a block presses a short impulse onto the nearest opponent within 1.05 m
+  and slows that opponent. A jammer target is slowed to 60% speed and pushed harder
+  than a pivot or blocker. A pivot or blocker target is slowed to 80%. Blockers have
+  a 0.65 s block cooldown.
+- **Body collisions:** all skaters separate with a simple impulse bump. There are no
+  penalties and no penalty box in this slice.
+
+**Playbook** (one active play per team, 5.0 s cooldown after a play ends)
+
+| Key | Play | What happens |
+| --- | --- | --- |
+| `1` | **Wall** | Two AI-controlled non-jammers (excluding the skater you control) link with a spring and hold two adjacent lanes 2.2 m in front of the opposing jammer for up to 5.5 s. A gold line shows the link. The wall breaks if the two get more than 3.2 m apart. |
+| `2` | **Whip** | The nearest AI-controlled non-jammer teammate slings your jammer forward immediately: a speed burst of +4.5 (capped at 1.38x normal top speed for 1.05 s) and a forward impulse. The play flashes for 0.65 s and draws a team-colored link when the blocker is within 10 m. It works from any distance, so it never waits or misses. |
+| `3` | **Waterfall** | An AI-controlled blocker in front of the opposing jammer (0.4 m to 9 m ahead along the track) turns along the flow and skates backward into that jammer. The game prefers a blocker who is close ahead and in a lane near the jammer. On contact within 1.45 m, the jammer is pushed backward along the track and slowed to 42% speed. The setup lasts up to 3.0 s. If no eligible blocker is ahead of the opposing jammer, the play does not start and shows `PLAY NOT AVAILABLE: WATERFALL`. |
+
+- You can queue any play during the pre-jam, or call one during the jam.
+- The AI Cryptids use a basic version of the same three plays. They queue Wall, Whip,
+  Waterfall in rotation for the pre-jam, then call Waterfall when a blocker is just
+  ahead of your jammer, Whip when their jammer is near a blocker, and Wall as the
+  default defense.
+
+**AI skaters**
+
+- Jammers pick the safest of five lanes, prefer the inside line slightly, steer toward
+  that gap, and juke dash when a blocker is close and in the way.
+- Blockers and pivots form a four-person defensive wall across the inside lanes about
+  2 m in front of the opposing jammer. The outside line stays open, so a jammer who
+  reads the wall can skate around it. The wall holds cruising speed and does not
+  dash-chase a jammer who has broken through, which lets a fast jammer lap the pack.
+  If a blocker falls out of the pack, they first return to the pack. They block any
+  opponent in range while in the pack.
+- On the player's team, every skater you are not controlling uses the same AI, so your
+  other four skaters keep working while you control one.
+
+**HUD**
+
+- Both team scores and the jam clock at the top, plus a `PRE-JAM` / `JAM LIVE` / `FINAL` tag.
+- Lead Jammer strip.
+- Your current play, queued play or cooldown, plus the Cryptids' play status.
+- Controlling panel: skater name, species, role, jammer pass progress or pack/block
+  status, and juke dash cooldown.
+- Event banner for `LEAD JAMMER`, `POINT +N`, `JAM CALLED OFF`, `TIME EXPIRED`,
+  `SKATE!`, play calls and play results.
+- Pre-jam `READY` panel with the whistle countdown.
+- Round-over screen with the end reason, winner, final score and restart hint.
+- Control legend along the bottom.
+
+## Project layout
+
+```
+Assets/
+  Editor/
+    DerbyEditorMenu.cs         Menu: Derby > Create Playable Scene / Open Playable Scene
+  Scripts/
+    Core/
+      DerbyTypes.cs            Enums, input struct, all tuning constants, colors
+      DerbyTrack.cs            Oval geometry, projection, track-to-world helpers
+      DerbyVisuals.cs          Runtime materials, meshes, primitives, lines
+      DerbyBootstrap.cs        Runtime startup hook; makes any scene playable
+    Gameplay/
+      DerbyGame.cs             Jam flow, input, passes, blocks, pack, plays, AI calls, camera
+      Skater.cs                Movement model, collisions hooks, visuals and markers
+      SkaterAI.cs              Jammer, blocker, pivot and play-task AI
+      TeamPlayState.cs         Per-team playbook state
+    UI/
+      DerbyHud.cs              IMGUI HUD and overlay screens
+Docs/
+  roller-derby-slice.md        Design summary, simplifications and next steps
+Packages/
+  manifest.json                Built-in modules only (audio, IMGUI, physics)
+ProjectSettings/
+  ProjectVersion.txt           6000.7.0f1
+```
+
+The runtime startup hook is `DerbyBootstrap.EnsureGameExists`. It runs after any scene
+loads with `[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]`.
+If the scene has no `DerbyGame`, it creates one. `DerbyGame.Awake` then builds the camera,
+light, rink mesh, start lines, ten skaters, play links and HUD in code. The editor menu
+only saves a scene with a `DerbyGame` object so the scene appears in Build Settings and
+can be opened directly.
+
+## What was and was not tested
+
+- **Not tested:** Unity Editor Play mode, rendering, real input, real frame rate, and
+  the visual look in the Game view. Unity Editor is not installed in this environment.
+- **Checked here:** every runtime and editor C# script compiles with zero errors and
+  zero warnings against a stand-in Unity API. A headless simulation using that stub
+  passed 87 checks: boot and team setup, pre-jam queueing, movement keys, juke dash,
+  Tab switching, all three plays and their effects, cooldowns, pass scoring over
+  multiple trips, Lead Jammer, the no-lead guard, call-off with lead, round over and
+  both restart keys. In the unattended test jam the score was 6-10 with a Lead Jammer
+  at 2.7 s. The jammers and blockers ran on AI; the player-controlled pivot was left
+  still in that scripted run. The exact stub and checks are not part of the Unity
+  project; they lived only in the build environment's temporary folder.
+- Treat the camera framing, HUD spacing, marker visibility and feel (speeds, block
+  strength, AI challenge) as first-pass values that Dave should tune in the editor.
+
+## Where to tune
+
+All numbers are in `Assets/Scripts/Core/DerbyTypes.cs` under `DerbyConstants`: jam length,
+speeds, dash, block strength, pack size, play durations and cooldowns, camera size, and
+colors. Start positions and skater names are in `DerbyGame.cs`.
