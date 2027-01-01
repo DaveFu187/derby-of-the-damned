@@ -451,3 +451,32 @@ active or cooling down.
   scales block launch with attacker speed and boost state (whip/sprint/dash).
 - `DerbySliceChecks` adds roster/sub, ref cone, fouls/penalty box, wall collision
   and Blitz pace/launch checks: 949 passed, 0 failed.
+
+## Pass 5 update
+
+- AI: `DerbyAI` holds pure judgement helpers (`ShouldChaseJammer`,
+  `InterceptLead`, `CanSneakDirtyMove`, `ShouldShoveOut`). `SkaterAI` makes
+  blockers hunt the jammer with lead points and dashes, request dirty moves via
+  `SkaterInput.Dirty` only when `DerbyGame.RefSees` is false, aim to shove the
+  jammer out near the inside line, and use powers via `SkaterInput.PowerPressed`.
+- Rail slam: `DerbyWall.WallStun` now scales to `WallStunMax` (2.8 s).
+  `DerbyWall.IsCrunch` triggers the `CRUNCH!` banner in
+  `DerbyGame.NotifyWallSlam`; knockback and shake max values are up.
+- Out of bounds: `DerbyOutOfBounds` (`CrossedInnerLine`, `IsLegalReEntry`,
+  `IsCutting`, `CanScore`). `Skater.MoveToRawPosition` uses
+  `DerbyWall.ClampLateralIncludingInfield` and tracks the out-of-bounds state
+  and exit S. `DerbyGame.NotifyOutOfBounds` / `NotifyReEntry` show banners and
+  call a `CUTTING` foul only when the ref sees it. Out-of-bounds skaters are
+  slower, skipped in the pack and cannot score. AI re-enters behind the exit
+  point (`ThinkReEnter`).
+- Powers: `MonsterPower` enum, `DerbyPower.ForSpecies` (one power per
+  monster), `DerbyPowerState` cooldown, `DerbyPower.IsFoul` (foul only if the
+  ref sees the target). Key `Q` (`TryPlayerPower` / `TryUsePower`); call off is
+  on `C`. HUD has a power cooldown bar.
+- Arm break: `DerbyArmBreak` (`IsFromBehind`, `CanBreak`, `IsMajorFoul`,
+  `ChooseAction`). Elbow or brute charge from behind, out of the cone, rare
+  roll -> victim injured for the rest of the jam; `DerbyGame.BreakArm` forces a
+  bench sub (`DerbySub.Force`) or play down if the bench is hurt. Seen: major
+  foul banner and penalty box.
+- `DerbySliceChecks` adds AI/contact, rail slam, out-of-bounds/cutting,
+  monster power/cooldown and arm break/injury-sub checks: 1095 passed, 0 failed.

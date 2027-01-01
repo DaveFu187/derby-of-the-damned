@@ -41,7 +41,27 @@ namespace DerbyOfTheDamned
     {
         None = 0,
         Elbow = 1,
-        Trip = 2
+        Trip = 2,
+        BruteCharge = 3
+    }
+
+    public enum MonsterPower
+    {
+        None = 0,
+        Leap = 1,
+        Shove = 2,
+        Dust = 3,
+        MistDash = 4,
+        StickyWrap = 5,
+        SlimeTrail = 6,
+        ShoulderCharge = 7,
+        WingFlick = 8
+    }
+
+    public enum InjuryAction
+    {
+        SubBench = 0,
+        PlayDown = 1
     }
 
     /// <summary>One frame of control for a skater. The player or the AI fills this in.</summary>
@@ -52,6 +72,8 @@ namespace DerbyOfTheDamned
         public bool BlockPressed;   // edge-triggered
         public bool DashPressed;    // edge-triggered
         public bool AllowReverse;   // only the Waterfall play sets this
+        public DirtyMove Dirty;     // AI asks for a dirty move (Pass 5)
+        public bool PowerPressed;   // edge-triggered monster power (Pass 5)
 
         // Direct (player) control: move along a flat world direction, camera-relative.
         public bool DirectMove;
@@ -192,12 +214,47 @@ namespace DerbyOfTheDamned
         public const float WallImpactMinSpeed = 7.5f;
         public const float WallImpactMaxSpeed = 18f;
         public const float WallStunMin = 0.5f;
-        public const float WallStunMax = 1.0f;
+        public const float WallStunMax = 2.8f;      // Pass 5: hard rail hits take a skater out for 2 to 3 s
         public const float WallKnockbackMin = 3.5f;
-        public const float WallKnockbackMax = 9.0f;
+        public const float WallKnockbackMax = 10.0f;
         public const float WallShakeMin = 0.12f;
-        public const float WallShakeMax = 0.5f;
+        public const float WallShakeMax = 0.62f;
         public const float WallHitCooldown = 0.4f;
+
+        // Pass 5: rail slam, out of bounds, monster powers, arm break.
+        public const float RailCrunchMinSpeed = 11f;
+        public const float InfieldDepth = 10f;
+        public const float InfieldSpeedFactor = 0.55f;
+        public const float OutOfBoundsBehind = 0.5f;
+        public const float InfieldReEnterTargetBehind = 1.6f;
+        public const float AiChaseRangeBehind = 16f;
+        public const float AiChaseRangeAhead = 18f;
+        public const float ShoveOutLateralThreshold = -3.2f;
+        public const float ArmBreakElbowChance = 0.22f;
+        public const float ArmBreakChargeChance = 0.35f;
+
+        // Monster powers: one small power per monster, key Q, on a cooldown.
+        public const float PowerLeapSpeedBoost = 9f;
+        public const float PowerLeapImpulse = 6f;
+        public const float PowerLeapMaxMultiplier = 1.35f;
+        public const float PowerLeapSeconds = 0.45f;
+        public const float PowerMistSpeedBoost = 6f;
+        public const float PowerMistImpulse = 10f;
+        public const float PowerMistMaxMultiplier = 1.28f;
+        public const float PowerMistSeconds = 0.3f;
+        public const float PowerShoveRange = 4.2f;
+        public const float PowerShoveImpulse = 17f;
+        public const float PowerShoveSlowFactor = 0.4f;
+        public const float PowerDustRange = 5.5f;
+        public const float PowerDustStumbleSeconds = 0.9f;
+        public const float PowerStickyRange = 4.0f;
+        public const float PowerStickyHoldSeconds = 1.4f;
+        public const float PowerSlimeRadius = 3.6f;
+        public const float PowerSlimeSeconds = 4.5f;
+        public const float PowerChargeRange = 4.5f;
+        public const float PowerChargeImpulse = 16f;
+        public const float PowerWingRange = 4.6f;
+        public const float PowerWingImpulse = 11f;
 
         // Roster art sheet: 64 px cells, 8 directions across, 10 character rows down.
         public const float SpriteCellFeet = 4.8f;
@@ -427,6 +484,12 @@ namespace DerbyOfTheDamned
         public bool Request(int outSlot, int inSlot)
         {
             if (InProgress) return false;
+            return Force(outSlot, inSlot);
+        }
+
+        /// <summary>Pass 5: a forced sub (injured skater) replaces any sub already in progress.</summary>
+        public bool Force(int outSlot, int inSlot)
+        {
             if (outSlot < 0 || outSlot >= DerbyConstants.RinkSkaterCount) return false;
             if (inSlot != DerbyConstants.BenchSlot) return false;
             InProgress = true;
@@ -584,6 +647,20 @@ namespace DerbyOfTheDamned
             if (impactSpeed <= DerbyConstants.WallImpactMinSpeed) return 0f;
             return Mathf.Lerp(DerbyConstants.WallShakeMin, DerbyConstants.WallShakeMax, ImpactT(impactSpeed));
         }
+
+        /// <summary>Pass 5: true when the wall hit is hard enough for the CRUNCH popup.</summary>
+        public static bool IsCrunch(float impactSpeed)
+        {
+            return impactSpeed >= DerbyConstants.RailCrunchMinSpeed;
+        }
+
+        /// <summary>Pass 5: outer rail stays solid; the inside line opens into the infield.</summary>
+        public static float ClampLateralIncludingInfield(float lateral)
+        {
+            float outer = Limit;
+            float inner = -(DerbyConstants.TrackHalfWidth + DerbyConstants.InfieldDepth);
+            return Mathf.Clamp(lateral, inner, outer);
+        }
     }
 
     /// <summary>Blitz-style hit launch math: fast and boosted hits send the victim further.</summary>
@@ -601,6 +678,259 @@ namespace DerbyOfTheDamned
             float result = baseImpulse * BlockStrength(attackerSpeed, boosted);
             if (targetIsJammer) result *= 1.15f;
             return result;
+        }
+    }
+
+    /// <summary>Pass 5 AI judgement helpers. Pure math, shared with the slice checks.</summary>
+    public static class DerbyAI
+    {
+        /// <summary>Should a blocker hunt this jammer? jammerAhead &gt; 0 means the jammer is ahead.</summary>
+        public static bool ShouldChaseJammer(float jammerAhead, float lateralGap)
+        {
+            return jammerAhead > -DerbyConstants.AiChaseRangeBehind && jammerAhead < DerbyConstants.AiChaseRangeAhead;
+        }
+
+        /// <summary>AI uses a dirty move only when the ref does not see the target.</summary>
+        public static bool CanSneakDirtyMove(bool refSeesTarget, float distance, float range, float cooldownLeft)
+        {
+            return !refSeesTarget && distance <= range && cooldownLeft <= 0f;
+        }
+
+        /// <summary>Should the AI aim to drive the opposing jammer over the inside line?</summary>
+        public static bool ShouldShoveOut(float jammerLateral)
+        {
+            return jammerLateral < DerbyConstants.ShoveOutLateralThreshold;
+        }
+
+        /// <summary>Lead point ahead of a moving jammer so blockers line up hits at speed.</summary>
+        public static float InterceptLead(float jammerSpeed)
+        {
+            return Mathf.Clamp(2.8f + Mathf.Max(0f, jammerSpeed) * 0.30f, 2.8f, 9.0f);
+        }
+    }
+
+    /// <summary>Contact math: a blocked jammer loses speed and takes a launch impulse.</summary>
+    public static class DerbyContact
+    {
+        public static float SlowFactor(bool targetIsJammer)
+        {
+            return targetIsJammer ? DerbyConstants.BlockSlowJammer : DerbyConstants.BlockSlowOther;
+        }
+
+        public static float SpeedAfterBlock(float targetSpeed, bool targetIsJammer)
+        {
+            return Mathf.Max(0f, targetSpeed) * SlowFactor(targetIsJammer);
+        }
+    }
+
+    /// <summary>Out-of-bounds state for one skater.</summary>
+    public sealed class DerbyOutOfBoundsState
+    {
+        public bool Out;
+        public float ExitS;
+
+        public void Reset()
+        {
+            Out = false;
+            ExitS = 0f;
+        }
+    }
+
+    /// <summary>Pass 5 cutting rule: re-enter behind the exit point or it is cutting the track.</summary>
+    public static class DerbyOutOfBounds
+    {
+        public static bool CrossedInnerLine(float lateral)
+        {
+            return lateral < -DerbyConstants.TrackHalfWidth;
+        }
+
+        public static bool IsLegalReEntry(float exitS, float reEnterS, float trackLength)
+        {
+            float delta = DerbyTrack.WrapDelta(reEnterS - exitS, trackLength);
+            return delta <= -DerbyConstants.OutOfBoundsBehind;
+        }
+
+        public static bool IsCutting(float exitS, float reEnterS, float trackLength)
+        {
+            return !IsLegalReEntry(exitS, reEnterS, trackLength);
+        }
+
+        public static bool CanScore(bool outOfBounds)
+        {
+            return !outOfBounds;
+        }
+    }
+
+    /// <summary>Pass 5 monster powers: one small power per monster, key Q, on a cooldown.</summary>
+    public static class DerbyPower
+    {
+        public static MonsterPower ForSpecies(string species)
+        {
+            if (string.IsNullOrEmpty(species)) return MonsterPower.None;
+            switch (species.Trim().ToLowerInvariant())
+            {
+                case "werewolf": return MonsterPower.Leap;
+                case "bigfoot": return MonsterPower.Shove;
+                case "mothman": return MonsterPower.Dust;
+                case "vampire": return MonsterPower.MistDash;
+                case "mummy": return MonsterPower.StickyWrap;
+                case "ghoul": return MonsterPower.SlimeTrail;
+                case "brute": return MonsterPower.ShoulderCharge;
+                case "jersey devil": return MonsterPower.WingFlick;
+                case "chupacabra": return MonsterPower.Leap;
+                case "skeleton": return MonsterPower.Shove;
+                case "phantom": return MonsterPower.MistDash;
+                case "lake monster": return MonsterPower.Shove;
+                default: return MonsterPower.None;
+            }
+        }
+
+        public static string Name(MonsterPower power)
+        {
+            switch (power)
+            {
+                case MonsterPower.Leap: return "LEAP";
+                case MonsterPower.Shove: return "HEAVY SHOVE";
+                case MonsterPower.Dust: return "BLIND DUST";
+                case MonsterPower.MistDash: return "MIST DASH";
+                case MonsterPower.StickyWrap: return "STICKY WRAP";
+                case MonsterPower.SlimeTrail: return "SLIME TRAIL";
+                case MonsterPower.ShoulderCharge: return "SHOULDER CHARGE";
+                case MonsterPower.WingFlick: return "WING FLICK";
+                default: return "NONE";
+            }
+        }
+
+        public static float Cooldown(MonsterPower power)
+        {
+            switch (power)
+            {
+                case MonsterPower.Leap: return 6f;
+                case MonsterPower.Shove: return 5.5f;
+                case MonsterPower.Dust: return 7f;
+                case MonsterPower.MistDash: return 5f;
+                case MonsterPower.StickyWrap: return 7f;
+                case MonsterPower.SlimeTrail: return 8f;
+                case MonsterPower.ShoulderCharge: return 6.5f;
+                case MonsterPower.WingFlick: return 5.5f;
+                default: return 0f;
+            }
+        }
+
+        public static bool IsOffensive(MonsterPower power)
+        {
+            return power != MonsterPower.None && power != MonsterPower.Leap && power != MonsterPower.MistDash;
+        }
+
+        public static string FoulName(MonsterPower power)
+        {
+            if (power == MonsterPower.Shove) return "SHOVE";
+            if (power == MonsterPower.Dust) return "DUST";
+            if (power == MonsterPower.StickyWrap) return "WRAP";
+            if (power == MonsterPower.SlimeTrail) return "SLIME";
+            if (power == MonsterPower.ShoulderCharge) return "CHARGE";
+            if (power == MonsterPower.WingFlick) return "WING FLICK";
+            return Name(power);
+        }
+
+        /// <summary>Grey area: an offensive power is a foul only when the ref sees the target.</summary>
+        public static bool IsFoul(MonsterPower power, bool refSeesTarget)
+        {
+            return IsOffensive(power) && refSeesTarget;
+        }
+    }
+
+    /// <summary>Cooldown state for one monster power.</summary>
+    public sealed class DerbyPowerState
+    {
+        public MonsterPower Power;
+        public float CooldownLeft;
+        public float CooldownTotal;
+
+        public DerbyPowerState(MonsterPower power)
+        {
+            Power = power;
+            CooldownTotal = DerbyPower.Cooldown(power);
+            CooldownLeft = 0f;
+        }
+
+        public bool Ready { get { return Power != MonsterPower.None && CooldownLeft <= 0f; } }
+        public bool CoolingDown { get { return CooldownLeft > 0f; } }
+
+        public float ReadyFraction
+        {
+            get
+            {
+                if (CooldownTotal <= 0f) return 1f;
+                return 1f - Mathf.Clamp01(CooldownLeft / CooldownTotal);
+            }
+        }
+
+        public void Tick(float dt)
+        {
+            if (dt <= 0f) return;
+            CooldownLeft = Mathf.Max(0f, CooldownLeft - dt);
+        }
+
+        public bool TryUse()
+        {
+            if (!Ready) return false;
+            CooldownLeft = CooldownTotal;
+            return true;
+        }
+
+        public void Reset()
+        {
+            CooldownLeft = 0f;
+        }
+    }
+
+    /// <summary>Pass 5 arm break: rare outcome of a dirty hit from behind when the ref is not looking.</summary>
+    public static class DerbyArmBreak
+    {
+        public static float Chance(DirtyMove move)
+        {
+            if (move == DirtyMove.Elbow) return DerbyConstants.ArmBreakElbowChance;
+            if (move == DirtyMove.BruteCharge) return DerbyConstants.ArmBreakChargeChance;
+            return 0f;
+        }
+
+        public static bool IsFromBehind(Vector3 attackerForward, Vector3 victimForward, Vector3 toVictim)
+        {
+            toVictim.y = 0f;
+            attackerForward.y = 0f;
+            victimForward.y = 0f;
+            if (toVictim.sqrMagnitude < 0.0001f) return false;
+            toVictim.Normalize();
+            if (attackerForward.sqrMagnitude < 0.0001f || victimForward.sqrMagnitude < 0.0001f) return false;
+            attackerForward.Normalize();
+            victimForward.Normalize();
+
+            bool attackerFacesVictim = Vector3.Dot(attackerForward, toVictim) > 0.45f;
+            bool attackerBehindVictim = Vector3.Dot(victimForward, -toVictim) < -0.35f;
+            return attackerFacesVictim && attackerBehindVictim;
+        }
+
+        public static bool CanBreak(DirtyMove move, bool fromBehind, bool refSees, float roll01)
+        {
+            if (!fromBehind) return false;
+            if (refSees) return false; // the ref sees it: major foul and the box instead
+            float chance = Chance(move);
+            if (chance <= 0f) return false;
+            return roll01 >= 0f && roll01 < chance;
+        }
+
+        /// <summary>When the ref sees an arm-break attempt, it is a major foul and the box.</summary>
+        public static bool IsMajorFoul(DirtyMove move, bool fromBehind, float roll01)
+        {
+            if (!fromBehind) return false;
+            float chance = Chance(move);
+            return chance > 0f && roll01 >= 0f && roll01 < chance;
+        }
+
+        public static InjuryAction ChooseAction(bool benchInjured)
+        {
+            return benchInjured ? InjuryAction.PlayDown : InjuryAction.SubBench;
         }
     }
 

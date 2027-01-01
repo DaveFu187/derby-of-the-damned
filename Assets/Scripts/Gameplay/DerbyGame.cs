@@ -97,6 +97,17 @@ namespace DerbyOfTheDamned
         private float _shakeStrength;
         private Vector3 _cameraBasePosition;
 
+        // Pass 5: slime patches left by the ghoul power.
+        private sealed class SlimePatch
+        {
+            public Skater Owner;
+            public Vector3 Position;
+            public float TimeLeft;
+            public float Radius;
+            public float SlipCooldown;
+        }
+        private readonly List<SlimePatch> _slimePatches = new List<SlimePatch>();
+
         // Tutorial overlay
         private bool _tutorialOpen;
         private int _tutorialStep;
@@ -194,6 +205,35 @@ namespace DerbyOfTheDamned
         public bool RefWatchingSomeone { get { return _refWatched != null; } }
         public float PenaltyLeftFor(TeamId team, int slot) { return _penaltyBox.PenaltyLeft(team, slot); }
         public bool IsInPenaltyBox(TeamId team, int slot) { return _penaltyBox.IsInBox(team, slot); }
+
+        // ---------- Pass 5: monster power, out of bounds, ref sense (HUD and AI read these) ----------
+        public MonsterPower ControlledPower
+        {
+            get { Skater skater = ControlledSkater; return skater != null ? skater.PowerKind : MonsterPower.None; }
+        }
+        public string ControlledPowerName { get { return DerbyPower.Name(ControlledPower); } }
+        public float ControlledPowerCooldownLeft
+        {
+            get { Skater skater = ControlledSkater; return skater != null ? skater.PowerCooldownLeft : 0f; }
+        }
+        public float ControlledPowerFraction
+        {
+            get { Skater skater = ControlledSkater; return skater != null ? skater.PowerReadyFraction : 1f; }
+        }
+        public bool ControlledPowerReady
+        {
+            get { Skater skater = ControlledSkater; return skater != null && skater.PowerReady; }
+        }
+        public bool ControlledOutOfBounds
+        {
+            get { Skater skater = ControlledSkater; return skater != null && skater.OutOfBounds; }
+        }
+        public Vector3 RefPosition { get { return _referee != null ? _referee.Position : Vector3.zero; } }
+        public Vector3 RefForward { get { return _referee != null ? _referee.Forward : Vector3.forward; } }
+        public bool RefSees(Vector3 targetPosition)
+        {
+            return _referee != null && DerbyFouls.RefSees(targetPosition, _referee.Position, _referee.Forward);
+        }
 
         // ---------- Sprint (HUD reads these) ----------
         public float SprintCharge { get { return _sprint.Charge; } }
@@ -506,6 +546,7 @@ namespace DerbyOfTheDamned
             _refWatched = null;
             _shakeTimer = 0f;
             _shakeStrength = 0f;
+            _slimePatches.Clear();
 
             for (int t = 0; t < 2; t++)
             {
@@ -682,7 +723,8 @@ namespace DerbyOfTheDamned
             HandlePlayKeys();
             HandleSubKey();
             _sprint.Tick(dt);
-            if (Input.GetKeyDown(KeyCode.Q)) TryPlayerCallOff();
+            if (Input.GetKeyDown(KeyCode.C)) TryPlayerCallOff();
+            if (Input.GetKeyDown(KeyCode.Q)) TryPlayerPower();
             if (_state != JamState.Jam) return;
 
             UpdatePack();
@@ -716,6 +758,7 @@ namespace DerbyOfTheDamned
             UpdatePack();
             UpdateReferee(dt);
             HandleDirtyKeys();
+            UpdateSlimePatches(dt);
             UpdateJammerPasses();
 
             if (_timeLeft <= 0f)
@@ -889,7 +932,7 @@ namespace DerbyOfTheDamned
                 for (int slot = 1; slot < DerbyConstants.RinkSkaterCount; slot++)
                 {
                     Skater candidateSkater = _teamSkaters[t][slot];
-                    if (!candidateSkater.IsOnRink) continue;
+                    if (!candidateSkater.IsOnRink || candidateSkater.OutOfBounds) continue;
                     float candidate = candidateSkater.UnwrappedS;
                     float sum = 0f;
                     int count = 0;
@@ -898,7 +941,7 @@ namespace DerbyOfTheDamned
                         for (int slot2 = 1; slot2 < DerbyConstants.RinkSkaterCount; slot2++)
                         {
                             Skater otherSkater = _teamSkaters[t2][slot2];
-                            if (!otherSkater.IsOnRink) continue;
+                            if (!otherSkater.IsOnRink || otherSkater.OutOfBounds) continue;
                             float other = otherSkater.UnwrappedS;
                             if (Mathf.Abs(other - candidate) <= DerbyConstants.PackClusterRadius)
                             {
@@ -922,7 +965,7 @@ namespace DerbyOfTheDamned
 
         public bool IsInPack(Skater skater)
         {
-            if (skater == null) return false;
+            if (skater == null || skater.OutOfBounds || skater.IsInjured) return false;
             return Mathf.Abs(skater.UnwrappedS - PackCenterUnwrapped) <= DerbyConstants.PackHalfLength;
         }
 
@@ -971,7 +1014,7 @@ namespace DerbyOfTheDamned
 
             best.ReceiveBlock(
                 pushDirection * impulse,
-                targetIsJammer ? DerbyConstants.BlockSlowJammer : DerbyConstants.BlockSlowOther);
+                DerbyContact.SlowFactor(targetIsJammer));
             blocker.AddImpulse(-pushDirection * 1.0f);
         }
 
@@ -1042,6 +1085,18 @@ namespace DerbyOfTheDamned
                 TeamId opposing = Other(team);
                 Skater jammer = GetJammer(team);
                 JammerTracker tracker = _trackers[t];
+
+                // Pass 5: an out-of-bounds or off-rink jammer cannot score. Freeze the
+                // tracker at the current relative positions until he is back in play.
+                if (jammer.OutOfBounds || !jammer.IsOnRink)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Skater skippedOpponent = GetSkater(opposing, i + 1);
+                        tracker.PrevRel[i] = jammer.UnwrappedS - skippedOpponent.UnwrappedS;
+                    }
+                    continue;
+                }
 
                 for (int i = 0; i < 4; i++)
                 {
@@ -1633,6 +1688,11 @@ namespace DerbyOfTheDamned
                 AddBanner("CANNOT SUB FROM THE BOX", new Color(0.8f, 0.82f, 0.86f));
                 return false;
             }
+            if (BenchSkater == null || BenchSkater.IsInjured)
+            {
+                AddBanner("BENCH IS HURT", new Color(0.8f, 0.82f, 0.86f));
+                return false;
+            }
             if (!sub.Request(_controlledSlot, DerbyConstants.BenchSlot)) return false;
 
             AddBanner("SUB: " + BenchName.ToUpper() + " IN", DerbyConstants.TeamColor(PlayerTeam));
@@ -1659,12 +1719,19 @@ namespace DerbyOfTheDamned
             Skater benchSkater = _teamSkaters[(int)team][DerbyConstants.BenchSlot];
 
             // Swap the characters. The rink slot keeps its role (jammer, pivot, blocker).
+            // Pass 5: an injured character goes to the bench and stays hurt for the jam.
             string rinkName = rinkSkater.DisplayName;
             string rinkSpecies = rinkSkater.Species;
             int rinkRow = rinkSkater.ArtRow;
+            bool rinkInjured = rinkSkater.IsInjured;
+            bool benchInjured = benchSkater.IsInjured;
             rinkSkater.SetCharacter(benchSkater.DisplayName, benchSkater.Species, benchSkater.ArtRow);
+            rinkSkater.SetInjured(benchInjured);
             benchSkater.SetCharacter(rinkName, rinkSpecies, rinkRow);
+            benchSkater.SetInjured(rinkInjured);
             rinkSkater.ResetAfterSub();
+            rinkSkater.SetOnRink(true);
+            if (team == PlayerTeam && rinkSlot == _controlledSlot) rinkSkater.SetSelected(true);
 
             AddBanner("SUB: " + rinkSkater.DisplayName.ToUpper() + " IN FOR " + rinkName.ToUpper(), DerbyConstants.TeamColor(team));
             DerbySfx.PlayPump(rinkSkater.GroundPosition);
@@ -1679,6 +1746,8 @@ namespace DerbyOfTheDamned
             TeamId team = TeamId.Cryptids;
             DerbySub sub = _subs[(int)team];
             if (sub.InProgress) return;
+            Skater aiBench = _teamSkaters[(int)team][DerbyConstants.BenchSlot];
+            if (aiBench == null || aiBench.IsInjured) return;
 
             // AI subs a gassed or hurt skater (pivot or blocker) for the bench skater.
             for (int slot = 1; slot < DerbyConstants.RinkSkaterCount; slot++)
@@ -1736,9 +1805,10 @@ namespace DerbyOfTheDamned
         public bool TryDirtyMove(Skater attacker, DirtyMove move)
         {
             if (_state != JamState.Jam) return false;
-            if (move == DirtyMove.None) return false;
-            if (attacker == null || !attacker.IsOnRink) return false;
-            if (attacker.IsIncapacitated || attacker.IsStumbled) return false;
+            if (move == DirtyMove.None || move == DirtyMove.BruteCharge) return false;
+            if (attacker == null || !attacker.IsOnRink || attacker.IsInjured) return false;
+            if (attacker.IsIncapacitated || attacker.IsStumbled || attacker.IsHeld) return false;
+            if (attacker.OutOfBounds) return false;
             if (move == DirtyMove.Elbow && attacker.ElbowCooldown > 0f) return false;
             if (move == DirtyMove.Trip && attacker.TripCooldown > 0f) return false;
 
@@ -1771,31 +1841,45 @@ namespace DerbyOfTheDamned
             }
             push.Normalize();
 
+            // The ref calls a foul ONLY if the target is in his vision cone at this moment.
+            bool refSees = RefSees(target.GroundPosition);
+            bool fromBehind = DerbyArmBreak.IsFromBehind(attacker.Forward, target.Forward, target.GroundPosition - attacker.GroundPosition);
+            float roll = Random.value;
+
             if (move == DirtyMove.Elbow)
             {
                 target.ApplyDirtyStumble(push * DerbyConstants.ElbowImpulse);
+                DerbySfx.PlayPump(target.GroundPosition);
+
+                // Pass 5: a dirty elbow from behind can go further and break the arm (rare).
+                if (fromBehind && roll < DerbyArmBreak.Chance(DirtyMove.Elbow))
+                {
+                    if (refSees) CallFoul(attacker, "ARM BREAK", true);
+                    else BreakArm(target);
+                    return true;
+                }
+                if (refSees) CallFoul(attacker, "ELBOW", false);
             }
             else
             {
                 target.ApplyKnockdown(push * DerbyConstants.TripImpulse);
-            }
-            DerbySfx.PlayPump(target.GroundPosition);
-
-            // The ref calls a foul ONLY if the target is in his vision cone at this moment.
-            // If he does not see it, nothing happens and play goes on.
-            if (_referee != null && DerbyFouls.RefSees(target.GroundPosition, _referee.Position, _referee.Forward))
-            {
-                CallFoul(attacker, move);
+                DerbySfx.PlayPump(target.GroundPosition);
+                if (refSees) CallFoul(attacker, "TRIP", false);
             }
             return true;
         }
 
         private void CallFoul(Skater fouler, DirtyMove move)
         {
-            string moveName = move == DirtyMove.Elbow ? "ELBOW" : "TRIP";
+            CallFoul(fouler, move == DirtyMove.Elbow ? "ELBOW" : "TRIP", false);
+        }
+
+        private void CallFoul(Skater fouler, string moveName, bool major)
+        {
             bool wasControlled = fouler == ControlledSkater;
 
             _penaltyBox.Send(fouler.Team, fouler.TeamSlot);
+            if (major) _penaltyBox.Send(fouler.Team, fouler.TeamSlot);
             _savedS[(int)fouler.Team, fouler.TeamSlot] = fouler.UnwrappedS;
             _savedLateral[(int)fouler.Team, fouler.TeamSlot] = fouler.Lateral;
             fouler.SetSelected(false);
@@ -1803,10 +1887,264 @@ namespace DerbyOfTheDamned
 
             DerbySfx.PlayWhistle(fouler.GroundPosition);
             AddBanner(
-                "FOUL! " + moveName + " - " + fouler.DisplayName.ToUpper() + " IN THE BOX 15s",
+                (major ? "MAJOR FOUL! " : "FOUL! ") + moveName + " - " + fouler.DisplayName.ToUpper() + " IN THE BOX 15s",
                 new Color(1f, 0.36f, 0.3f));
 
             if (wasControlled) EnsureControlledSkaterActive();
+        }
+
+        // ---------- Pass 5: out of bounds ----------
+        public void NotifyOutOfBounds(Skater skater)
+        {
+            if (skater == null) return;
+            AddBanner("OUT OF BOUNDS - " + skater.DisplayName.ToUpper(), new Color(1f, 0.62f, 0.2f));
+            DerbySfx.PlayPump(skater.GroundPosition);
+        }
+
+        public void NotifyReEntry(Skater skater, bool legal)
+        {
+            if (skater == null) return;
+            if (legal)
+            {
+                AddBanner(skater.DisplayName.ToUpper() + " BACK IN PLAY", new Color(0.8f, 0.85f, 0.9f));
+                return;
+            }
+
+            // Cutting the track: illegal re-entry ahead of the exit point.
+            // It is a foul only when the ref sees it.
+            if (RefSees(skater.GroundPosition)) CallFoul(skater, "CUTTING", false);
+        }
+
+        // ---------- Pass 5: monster powers ----------
+        public bool TryPlayerPower()
+        {
+            return TryUsePower(ControlledSkater);
+        }
+
+        public bool TryUsePower(Skater user)
+        {
+            if (_state != JamState.Jam) return false;
+            if (user == null || !user.IsOnRink || user.IsInjured) return false;
+            if (user.IsIncapacitated || user.IsStumbled || user.IsHeld || user.OutOfBounds) return false;
+            MonsterPower power = user.PowerKind;
+            if (power == MonsterPower.None || !user.PowerReady) return false;
+
+            if (power == MonsterPower.Leap)
+            {
+                Vector3 lane = _track.TangentAt(user.TrackS);
+                if (!user.ConsumePower()) return false;
+                user.Leap(lane, DerbyConstants.PowerLeapSpeedBoost, DerbyConstants.PowerLeapImpulse,
+                    DerbyConstants.PowerLeapMaxMultiplier, DerbyConstants.PowerLeapSeconds);
+                DerbySfx.PlaySprint(user.GroundPosition);
+                return true;
+            }
+
+            if (power == MonsterPower.MistDash)
+            {
+                Vector3 lane = _track.TangentAt(user.TrackS);
+                if (!user.ConsumePower()) return false;
+                user.Leap(lane, DerbyConstants.PowerMistSpeedBoost, DerbyConstants.PowerMistImpulse,
+                    DerbyConstants.PowerMistMaxMultiplier, DerbyConstants.PowerMistSeconds);
+                DerbySfx.PlayPump(user.GroundPosition);
+                return true;
+            }
+
+            if (power == MonsterPower.SlimeTrail)
+            {
+                if (!user.ConsumePower()) return false;
+                SlimePatch patch = new SlimePatch();
+                patch.Owner = user;
+                patch.Position = user.GroundPosition;
+                patch.TimeLeft = DerbyConstants.PowerSlimeSeconds;
+                patch.Radius = DerbyConstants.PowerSlimeRadius;
+                patch.SlipCooldown = 0.2f;
+                _slimePatches.Add(patch);
+                SlimeBlob.Spawn(patch.Position, patch.Radius, patch.TimeLeft);
+                DerbySfx.PlayPump(user.GroundPosition);
+                return true;
+            }
+
+            if (power == MonsterPower.Dust)
+            {
+                if (!user.ConsumePower()) return false;
+                Vector3 center = user.GroundPosition + user.Forward * 2.2f;
+                DustPuff.Spawn(center, DerbyConstants.PowerDustRange * 0.55f);
+                DerbySfx.PlayPump(center);
+                Skater seenTarget = null;
+                TeamId dustOpposing = Other(user.Team);
+                for (int slot = 0; slot < DerbyConstants.RinkSkaterCount; slot++)
+                {
+                    Skater target = _teamSkaters[(int)dustOpposing][slot];
+                    if (target == null || !target.IsOnRink) continue;
+                    Vector3 delta = target.GroundPosition - center;
+                    delta.y = 0f;
+                    if (delta.sqrMagnitude > DerbyConstants.PowerDustRange * DerbyConstants.PowerDustRange) continue;
+                    Vector3 away = delta.sqrMagnitude > 0.0001f ? delta.normalized : user.Forward;
+                    target.ApplySlip(away * 2.5f, DerbyConstants.PowerDustStumbleSeconds);
+                    if (seenTarget == null && RefSees(target.GroundPosition)) seenTarget = target;
+                }
+                if (seenTarget != null) CallFoul(user, DerbyPower.FoulName(power), false);
+                return true;
+            }
+
+            // Targeted powers need a victim in front.
+            float range = PowerRange(power);
+            Skater victim = FindPowerTarget(user, range);
+            if (victim == null) return false;
+
+            if (!user.ConsumePower()) return false;
+            Vector3 push = victim.GroundPosition - user.GroundPosition;
+            push.y = 0f;
+            if (push.sqrMagnitude < 0.0001f) push = user.Forward;
+            push.Normalize();
+
+            bool refSees = RefSees(victim.GroundPosition);
+
+            if (power == MonsterPower.Shove)
+            {
+                victim.ApplyPowerPush(push * DerbyConstants.PowerShoveImpulse, DerbyConstants.PowerShoveSlowFactor);
+                DerbySfx.PlayThud(victim.GroundPosition);
+                if (refSees) CallFoul(user, DerbyPower.FoulName(power), false);
+            }
+            else if (power == MonsterPower.StickyWrap)
+            {
+                victim.ApplyHeld(DerbyConstants.PowerStickyHoldSeconds);
+                DustPuff.Spawn(victim.GroundPosition, 1.0f);
+                DerbySfx.PlayPump(victim.GroundPosition);
+                if (refSees) CallFoul(user, DerbyPower.FoulName(power), false);
+            }
+            else if (power == MonsterPower.WingFlick)
+            {
+                TeamId wingOpposing = Other(user.Team);
+                Skater seenTarget = null;
+                for (int slot = 0; slot < DerbyConstants.RinkSkaterCount; slot++)
+                {
+                    Skater target = _teamSkaters[(int)wingOpposing][slot];
+                    if (target == null || !target.IsOnRink) continue;
+                    Vector3 to = target.GroundPosition - user.GroundPosition;
+                    to.y = 0f;
+                    if (to.sqrMagnitude > DerbyConstants.PowerWingRange * DerbyConstants.PowerWingRange) continue;
+                    Vector3 away = to.sqrMagnitude > 0.0001f ? to.normalized : push;
+                    target.ApplyPowerPush(away * DerbyConstants.PowerWingImpulse, 0.6f);
+                    if (seenTarget == null && RefSees(target.GroundPosition)) seenTarget = target;
+                }
+                DustPuff.Spawn(user.GroundPosition, 1.4f);
+                DerbySfx.PlayPump(user.GroundPosition);
+                if (seenTarget != null) CallFoul(user, DerbyPower.FoulName(power), false);
+            }
+            else if (power == MonsterPower.ShoulderCharge)
+            {
+                bool fromBehind = DerbyArmBreak.IsFromBehind(user.Forward, victim.Forward, victim.GroundPosition - user.GroundPosition);
+                float roll = Random.value;
+                victim.ApplyKnockdown(push * DerbyConstants.PowerChargeImpulse);
+                DustPuff.Spawn(victim.GroundPosition, 1.3f);
+                DerbySfx.PlayThud(victim.GroundPosition);
+                if (fromBehind && roll < DerbyArmBreak.Chance(DirtyMove.BruteCharge))
+                {
+                    if (refSees) CallFoul(user, "ARM BREAK", true);
+                    else BreakArm(victim);
+                    return true;
+                }
+                if (refSees) CallFoul(user, DerbyPower.FoulName(power), false);
+            }
+            return true;
+        }
+
+        private static float PowerRange(MonsterPower power)
+        {
+            if (power == MonsterPower.Shove) return DerbyConstants.PowerShoveRange;
+            if (power == MonsterPower.StickyWrap) return DerbyConstants.PowerStickyRange;
+            if (power == MonsterPower.ShoulderCharge) return DerbyConstants.PowerChargeRange;
+            return DerbyConstants.PowerWingRange;
+        }
+
+        private Skater FindPowerTarget(Skater user, float range)
+        {
+            TeamId opposing = Other(user.Team);
+            Skater best = null;
+            float bestDistance = range;
+            for (int slot = 0; slot < DerbyConstants.RinkSkaterCount; slot++)
+            {
+                Skater candidate = _teamSkaters[(int)opposing][slot];
+                if (candidate == null || !candidate.IsOnRink) continue;
+                Vector3 to = candidate.GroundPosition - user.GroundPosition;
+                to.y = 0f;
+                float distance = to.magnitude;
+                if (distance > bestDistance) continue;
+                if (distance > 0.001f && Vector3.Dot(user.Forward, to / distance) < 0.1f) continue;
+                bestDistance = distance;
+                best = candidate;
+            }
+            return best;
+        }
+
+        private void BreakArm(Skater victim)
+        {
+            if (victim == null) return;
+            bool wasControlled = victim == ControlledSkater;
+            string victimName = victim.DisplayName;
+            TeamId team = victim.Team;
+            int slot = victim.TeamSlot;
+
+            victim.BreakArm();
+            victim.SetSelected(false);
+            victim.SetOnRink(false);
+            DerbySfx.PlayThud(victim.GroundPosition);
+            DustPuff.Spawn(victim.GroundPosition, 1.3f);
+            AddBanner("ARM BREAK! " + victimName.ToUpper() + " OUT", new Color(1f, 0.5f, 0.2f));
+
+            Skater bench = _teamSkaters[(int)team][DerbyConstants.BenchSlot];
+            bool benchInjured = bench == null || bench.IsInjured;
+            if (DerbyArmBreak.ChooseAction(benchInjured) == InjuryAction.SubBench)
+            {
+                _subs[(int)team].Force(slot, DerbyConstants.BenchSlot);
+                AddBanner(DerbyConstants.TeamName(team).ToUpper() + " FORCED SUB", DerbyConstants.TeamColor(team));
+            }
+            else
+            {
+                AddBanner(DerbyConstants.TeamName(team).ToUpper() + " PLAYS DOWN", DerbyConstants.TeamColor(team));
+            }
+
+            if (wasControlled) EnsureControlledSkaterActive();
+        }
+
+        private void UpdateSlimePatches(float dt)
+        {
+            for (int i = _slimePatches.Count - 1; i >= 0; i--)
+            {
+                SlimePatch patch = _slimePatches[i];
+                patch.TimeLeft -= dt;
+                patch.SlipCooldown -= dt;
+                if (patch.TimeLeft <= 0f)
+                {
+                    _slimePatches.RemoveAt(i);
+                    continue;
+                }
+                if (patch.SlipCooldown > 0f) continue;
+
+                bool slipped = false;
+                for (int t = 0; t < 2 && !slipped; t++)
+                {
+                    if (patch.Owner != null && (TeamId)t == patch.Owner.Team) continue;
+                    for (int slot = 0; slot < DerbyConstants.RinkSkaterCount; slot++)
+                    {
+                        Skater skater = _teamSkaters[t][slot];
+                        if (skater == null || !skater.IsOnRink || skater.OutOfBounds) continue;
+                        Vector3 delta = skater.GroundPosition - patch.Position;
+                        delta.y = 0f;
+                        if (delta.sqrMagnitude > patch.Radius * patch.Radius) continue;
+                        Vector3 away = delta.sqrMagnitude > 0.0001f ? delta.normalized : skater.Forward;
+                        skater.ApplySlip(away * 3.0f, DerbyConstants.ElbowStumbleSeconds);
+                        patch.SlipCooldown = 0.8f;
+                        if (patch.Owner != null && RefSees(skater.GroundPosition))
+                        {
+                            CallFoul(patch.Owner, DerbyPower.FoulName(MonsterPower.SlimeTrail), false);
+                        }
+                        slipped = true;
+                        break;
+                    }
+                }
+            }
         }
 
         private void UpdatePenaltyBox(float dt)
@@ -1842,6 +2180,10 @@ namespace DerbyOfTheDamned
             DerbySfx.PlayThud(position);
             AddScreenShake(DerbyWall.ShakeAmount(impactSpeed));
             DustPuff.Spawn(position, 1.1f + impactSpeed * 0.07f);
+            if (DerbyWall.IsCrunch(impactSpeed))
+            {
+                AddBanner("CRUNCH!", new Color(1f, 0.72f, 0.3f));
+            }
         }
 
         private void AddScreenShake(float strength)

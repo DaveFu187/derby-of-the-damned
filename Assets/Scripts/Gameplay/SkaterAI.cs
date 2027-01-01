@@ -26,6 +26,8 @@ namespace DerbyOfTheDamned
 
         public static SkaterInput Think(DerbyGame game, DerbyTrack track, Skater skater)
         {
+            if (skater.OutOfBounds) return ThinkReEnter(game, track, skater);
+
             TeamPlayState play = game.PlayFor(skater.Team);
 
             if (play.Active == PlayType.Wall && (skater == play.WallA || skater == play.WallB))
@@ -160,6 +162,15 @@ namespace DerbyOfTheDamned
                 }
             }
 
+            // Pass 5: use a movement power (leap or mist dash) to burst down the lane.
+            if (skater.PowerReady && (skater.PowerKind == MonsterPower.Leap || skater.PowerKind == MonsterPower.MistDash))
+            {
+                if (blockerClose || skater.Speed > 5f)
+                {
+                    input.PowerPressed = true;
+                }
+            }
+
             return input;
         }
 
@@ -167,53 +178,123 @@ namespace DerbyOfTheDamned
         {
             TeamId opposingTeam = Other(skater.Team);
             Skater opposingJammer = game.GetJammer(opposingTeam);
-            if (opposingJammer != null && !opposingJammer.IsOnRink) opposingJammer = null;
+            if (opposingJammer != null && (!opposingJammer.IsOnRink || opposingJammer.OutOfBounds)) opposingJammer = null;
             SkaterInput input;
             int formation = Mathf.Clamp(skater.FormationSlot, 0, 3);
+            bool inPack = game.IsInPack(skater);
 
-            if (!game.IsInPack(skater))
+            float jammerDs = opposingJammer != null ? opposingJammer.UnwrappedS - skater.UnwrappedS : 99f;
+            bool jammerNear = opposingJammer != null &&
+                DerbyAI.ShouldChaseJammer(jammerDs, Mathf.Abs(opposingJammer.Lateral - skater.Lateral));
+
+            if (!inPack && !jammerNear)
             {
-                // Out of the engagement zone: rejoin the pack instead of chasing the play.
+                // Out of the engagement zone and the jammer is far: rejoin the pack.
                 float lane = Mathf.Clamp(WallLaneOffsets[formation], -LateralLimit, LateralLimit);
                 input = SeekTrackPoint(track, skater, game.PackCenterUnwrapped, lane, 5.5f, true);
             }
-            else if (opposingJammer != null)
+            else if (opposingJammer != null && (jammerNear || !inPack))
             {
-                float ds = opposingJammer.UnwrappedS - skater.UnwrappedS; // > 0: jammer ahead of blocker
-                bool jammerNear = ds > -11f && ds < 11f;
-                float lead = BlockLeadBase + Mathf.Max(0f, opposingJammer.Speed) * BlockLeadPerSpeed;
-
-                if (jammerNear)
-                {
-                    // Attack the jammer: pick the lane he is in, skate into the gap in front
-                    // of him, then wall him with the body and hit with the block.
-                    float lane = Mathf.Clamp(
-                        opposingJammer.Lateral + BlockLaneOffsets[formation],
-                        -LateralLimit,
-                        LateralLimit);
-                    float targetS = opposingJammer.UnwrappedS + lead + BlockLeadExtra[formation];
-                    bool allowDash = ds > 2.5f || Mathf.Abs(lane - skater.Lateral) > 2.4f;
-                    input = SeekTrackPoint(track, skater, targetS, lane, 3.5f, allowDash);
-                }
-                else
-                {
-                    // Jammer is far away: hold a wall in front of him, kept near the pack.
-                    float lane = Mathf.Clamp(DefenseLanes[formation], -LateralLimit, LateralLimit);
-                    float targetS = opposingJammer.UnwrappedS + lead + BlockLeadExtra[formation];
-                    float cap = game.PackCenterUnwrapped + 7f;
-                    float floor = game.PackCenterUnwrapped - 7f;
-                    targetS = Mathf.Clamp(targetS, floor, cap);
-                    input = SeekTrackPoint(track, skater, targetS, lane, 8.0f, false);
-                }
+                // Pass 5: hunt the jammer. Line up a hit at speed. If he is near the inside
+                // line, come from his outside and drive him into the infield.
+                bool shoveOut = DerbyAI.ShouldShoveOut(opposingJammer.Lateral);
+                float offset = shoveOut ? 1.8f : BlockLaneOffsets[formation];
+                float lane = Mathf.Clamp(opposingJammer.Lateral + offset, -LateralLimit, LateralLimit);
+                float lead = DerbyAI.InterceptLead(opposingJammer.Speed) + BlockLeadExtra[formation] * 0.6f;
+                float targetS = opposingJammer.UnwrappedS + lead;
+                bool allowDash = jammerDs > 2.0f || Mathf.Abs(lane - skater.Lateral) > 2.2f;
+                input = SeekTrackPoint(track, skater, targetS, lane, 3.0f, allowDash);
             }
             else
             {
+                // Jammer is far: protect the pack and hold a wall where he will arrive.
                 float lane = Mathf.Clamp(DefenseLanes[formation], -LateralLimit, LateralLimit);
-                input = SeekTrackPoint(track, skater, skater.UnwrappedS + 4.4f, lane, 7.0f, false);
+                float lead = opposingJammer != null ? DerbyAI.InterceptLead(opposingJammer.Speed) : BlockLeadBase;
+                float targetS = opposingJammer != null
+                    ? opposingJammer.UnwrappedS + lead + BlockLeadExtra[formation]
+                    : skater.UnwrappedS + 4.4f;
+                float cap = game.PackCenterUnwrapped + 8f;
+                float floor = game.PackCenterUnwrapped - 8f;
+                targetS = Mathf.Clamp(targetS, floor, cap);
+                input = SeekTrackPoint(track, skater, targetS, lane, 7.0f, false);
             }
 
             AddBlockIfPossible(game, skater, ref input);
+            AddDirtyIfPossible(game, skater, opposingJammer, ref input);
+            AddPowerIfPossible(game, skater, opposingJammer, ref input);
             return input;
+        }
+
+        private static SkaterInput ThinkReEnter(DerbyGame game, DerbyTrack track, Skater skater)
+        {
+            // Out of bounds: re-enter behind the exit point to avoid cutting the track.
+            float targetS = skater.OutExitS - DerbyConstants.InfieldReEnterTargetBehind;
+            return SeekTrackPoint(track, skater, targetS, -2.0f, 99f, false);
+        }
+
+        /// <summary>Pass 5: AI checks the ref's cone and holds off a dirty move when watched.</summary>
+        private static void AddDirtyIfPossible(DerbyGame game, Skater skater, Skater target, ref SkaterInput input)
+        {
+            if (target == null || input.Dirty != DirtyMove.None) return;
+            Vector3 to = target.GroundPosition - skater.GroundPosition;
+            to.y = 0f;
+            float distance = to.magnitude;
+            bool refSees = game.RefSees(target.GroundPosition);
+
+            if (DerbyAI.CanSneakDirtyMove(refSees, distance, DerbyConstants.ElbowRange, skater.ElbowCooldown) &&
+                Vector3.Dot(skater.Forward, to / Mathf.Max(distance, 0.001f)) > 0.1f)
+            {
+                input.Dirty = DirtyMove.Elbow;
+                return;
+            }
+            if (DerbyAI.CanSneakDirtyMove(refSees, distance, DerbyConstants.TripRange, skater.TripCooldown) &&
+                Vector3.Dot(skater.Forward, to / Mathf.Max(distance, 0.001f)) > 0.1f)
+            {
+                input.Dirty = DirtyMove.Trip;
+            }
+        }
+
+        /// <summary>Pass 5: AI sneaks offensive powers when the ref is not looking.</summary>
+        private static void AddPowerIfPossible(DerbyGame game, Skater skater, Skater target, ref SkaterInput input)
+        {
+            if (!skater.PowerReady) return;
+            MonsterPower power = skater.PowerKind;
+            if (power == MonsterPower.None) return;
+            TeamId opposingTeam = Other(skater.Team);
+
+            if (power == MonsterPower.Shove || power == MonsterPower.StickyWrap || power == MonsterPower.ShoulderCharge)
+            {
+                if (target == null) return;
+                float range = power == MonsterPower.Shove ? DerbyConstants.PowerShoveRange
+                    : (power == MonsterPower.StickyWrap ? DerbyConstants.PowerStickyRange : DerbyConstants.PowerChargeRange);
+                Vector3 to = target.GroundPosition - skater.GroundPosition;
+                to.y = 0f;
+                float distance = to.magnitude;
+                if (distance > range) return;
+                if (distance > 0.001f && Vector3.Dot(skater.Forward, to / distance) < 0.2f) return;
+                bool refSees = game.RefSees(target.GroundPosition);
+                if (!refSees || (power == MonsterPower.Shove && DerbyAI.ShouldShoveOut(target.Lateral)))
+                {
+                    input.PowerPressed = true;
+                }
+                return;
+            }
+
+            if (power == MonsterPower.Dust || power == MonsterPower.WingFlick)
+            {
+                float range = power == MonsterPower.Dust ? DerbyConstants.PowerDustRange : DerbyConstants.PowerWingRange;
+                for (int slot = 0; slot < DerbyConstants.RinkSkaterCount; slot++)
+                {
+                    Skater opponent = game.GetSkater(opposingTeam, slot);
+                    if (opponent == null || !opponent.IsOnRink) continue;
+                    if ((opponent.GroundPosition - skater.GroundPosition).sqrMagnitude > range * range) continue;
+                    if (!game.RefSees(opponent.GroundPosition))
+                    {
+                        input.PowerPressed = true;
+                        return;
+                    }
+                }
+            }
         }
 
         private static SkaterInput ThinkWall(DerbyGame game, DerbyTrack track, Skater skater, TeamPlayState play)

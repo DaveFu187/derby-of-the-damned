@@ -67,6 +67,11 @@ namespace DerbyOfTheDamned.EditorTools
             CheckDirtyMovesAndFouls();
             CheckWallCollision();
             CheckBlitzPaceAndLaunch();
+            CheckHarderAi();
+            CheckRailSlam();
+            CheckOutOfBounds();
+            CheckMonsterPowers();
+            CheckArmBreak();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -824,7 +829,7 @@ namespace DerbyOfTheDamned.EditorTools
             float hard = DerbyWall.WallStun(DerbyConstants.WallImpactMaxSpeed);
             Check(soft >= DerbyConstants.WallStunMin - 0.001f && soft < mid && mid < hard, "Wall stun scales with impact speed");
             CheckNear(hard, DerbyConstants.WallStunMax, 0.001f, "Hard impact gives the maximum stun");
-            Check(hard >= 0.5f && hard <= 1.0f, "Hard wall hit stuns for 0.5 to 1 second (" + hard + " s)");
+            Check(hard >= 2.0f && hard <= 3.0f, "Hard rail hit can take a skater out for 2 to 3 seconds (" + hard + " s)");
             Check(DerbyWall.WallStun(60f) <= DerbyConstants.WallStunMax + 0.001f, "Wall stun is capped at the max");
 
             float knockSoft = DerbyWall.WallKnockback(DerbyConstants.WallImpactMinSpeed + 0.5f);
@@ -856,6 +861,230 @@ namespace DerbyOfTheDamned.EditorTools
             Check(DerbyImpact.BlockStrength(13f, false) > 1.15f, "A full-speed block is stronger than Pass 3");
             Check(normalOther > 0f, "Normal blocks still land");
             Check(DerbyImpact.BlockStrength(0f, false) > 0f, "A standing block still lands");
+        }
+
+        // ---------- 17. Pass 5: harder AI and real contact ----------
+        private static void CheckHarderAi()
+        {
+            Check(DerbyAI.ShouldChaseJammer(2f, 1f), "AI chases a jammer just ahead");
+            Check(DerbyAI.ShouldChaseJammer(12f, 3f), "AI chases a jammer ahead within range");
+            Check(DerbyAI.ShouldChaseJammer(-10f, 2f), "AI chases a jammer that slipped just behind");
+            Check(!DerbyAI.ShouldChaseJammer(40f, 2f), "AI does not chase a jammer far away");
+            Check(!DerbyAI.ShouldChaseJammer(-40f, 2f), "AI does not chase far behind");
+
+            // AI checks the ref cone: dirty move only when the ref looks away.
+            Check(DerbyAI.CanSneakDirtyMove(false, 2f, DerbyConstants.ElbowRange, 0f),
+                "AI uses a dirty move when the ref is not looking at the target");
+            Check(!DerbyAI.CanSneakDirtyMove(true, 2f, DerbyConstants.ElbowRange, 0f),
+                "AI holds off a dirty move when the ref is watching");
+            Check(!DerbyAI.CanSneakDirtyMove(false, 9f, DerbyConstants.ElbowRange, 0f),
+                "AI does not elbow out of range");
+            Check(!DerbyAI.CanSneakDirtyMove(false, 2f, DerbyConstants.ElbowRange, 0.5f),
+                "AI waits for the dirty move cooldown");
+
+            // AI shoves the opposing jammer out when he is near the inside line.
+            Check(DerbyAI.ShouldShoveOut(-4f), "AI aims to shove out a jammer near the inside line");
+            Check(!DerbyAI.ShouldShoveOut(1f), "AI does not try to shove out a jammer in mid-lane");
+
+            // Jammer loses speed when blocked (real contact).
+            float jammerSpeed = 15f;
+            float after = DerbyContact.SpeedAfterBlock(jammerSpeed, true);
+            Check(after < jammerSpeed, "Jammer loses speed when blocked (" + jammerSpeed + " -> " + after + ")");
+            CheckNear(after, jammerSpeed * DerbyConstants.BlockSlowJammer, 0.001f,
+                "Blocked jammer is slowed by the jammer block factor");
+            Check(DerbyContact.SpeedAfterBlock(10f, false) < 10f, "Blocked blocker also loses speed");
+            float hitImpulse = DerbyImpact.LaunchImpulse(DerbyConstants.BlockImpulseJammer, 12f, false, true);
+            Check(hitImpulse > 0f, "A blocked jammer is also launched by the hit");
+
+            // AI leads a fast jammer further so it lines up the hit at speed.
+            Check(DerbyAI.InterceptLead(18f) > DerbyAI.InterceptLead(3f), "AI leads a fast jammer further to line up the hit");
+            Check(DerbyAI.InterceptLead(0f) > 0f, "AI still leads a slow jammer a little");
+        }
+
+        // ---------- 18. Pass 5: rail slam ----------
+        private static void CheckRailSlam()
+        {
+            Check(DerbyConstants.WallStunMax >= 2f && DerbyConstants.WallStunMax <= 3f,
+                "Big rail hits take a skater out for 2 to 3 seconds (" + DerbyConstants.WallStunMax + " s max)");
+
+            float soft = DerbyWall.WallStun(DerbyConstants.WallImpactMinSpeed + 0.5f);
+            float mid = DerbyWall.WallStun(13f);
+            float hard = DerbyWall.WallStun(DerbyConstants.WallImpactMaxSpeed);
+            float huge = DerbyWall.WallStun(40f);
+            Check(soft > 0f && soft < mid && mid < hard, "Rail slam stun scales with impact speed");
+            Check(hard > soft * 2f, "A hard rail hit stuns much longer than a soft one");
+            CheckNear(hard, DerbyConstants.WallStunMax, 0.001f, "Hard rail impact gives the maximum stun");
+            Check(huge <= DerbyConstants.WallStunMax + 0.001f, "Rail stun is capped at the max");
+
+            Check(DerbyWall.WallKnockback(DerbyConstants.WallImpactMaxSpeed) >
+                  DerbyWall.WallKnockback(DerbyConstants.WallImpactMinSpeed + 0.5f),
+                "Rail knockback scales with impact speed");
+            Check(DerbyWall.ShakeAmount(DerbyConstants.WallImpactMaxSpeed) >
+                  DerbyWall.ShakeAmount(DerbyConstants.WallImpactMinSpeed + 0.5f),
+                "Rail screen shake scales with impact speed");
+            Check(DerbyWall.ShakeAmount(DerbyConstants.WallImpactMaxSpeed) > 0.4f,
+                "A hard rail hit gives a big screen shake");
+
+            Check(DerbyWall.IsCrunch(DerbyConstants.RailCrunchMinSpeed), "A hard rail hit triggers the CRUNCH popup");
+            Check(DerbyWall.IsCrunch(16f), "A 16 ft/s rail hit shows CRUNCH");
+            Check(!DerbyWall.IsCrunch(4f), "A slow wall touch does not show CRUNCH");
+        }
+
+        // ---------- 19. Pass 5: out of bounds and cutting ----------
+        private static void CheckOutOfBounds()
+        {
+            DerbyTrack track = new DerbyTrack();
+            float half = DerbyConstants.TrackHalfWidth;
+
+            Check(DerbyOutOfBounds.CrossedInnerLine(-half - 0.5f), "Crossing the inside line puts a skater out of bounds");
+            Check(!DerbyOutOfBounds.CrossedInnerLine(-half + 0.5f), "A skater inside the lane is not out of bounds");
+            Check(!DerbyOutOfBounds.CrossedInnerLine(half + 1f), "The outer side is the rail, not the infield");
+
+            // Legal re-entry: behind the exit point. Ahead is cutting the track.
+            Check(DerbyOutOfBounds.IsLegalReEntry(10f, 8f, track.Length), "Re-entry behind the exit point is legal");
+            Check(DerbyOutOfBounds.IsLegalReEntry(10f, 9f, track.Length), "Re-entry 1 ft behind the exit point is legal");
+            Check(!DerbyOutOfBounds.IsLegalReEntry(10f, 11f, track.Length), "Re-entry ahead of the exit point is illegal");
+            Check(!DerbyOutOfBounds.IsLegalReEntry(10f, 10.1f, track.Length), "Re-entry at the exit point is illegal");
+            Check(DerbyOutOfBounds.IsCutting(10f, 12f, track.Length), "Re-entering ahead is cutting the track");
+            Check(!DerbyOutOfBounds.IsCutting(10f, 8f, track.Length), "A legal re-entry is not cutting");
+            Check(DerbyOutOfBounds.IsLegalReEntry(track.Length - 1f, track.Length - 3f, track.Length),
+                "Legal re-entry wraps across the track start");
+            Check(DerbyOutOfBounds.IsCutting(track.Length - 1f, 1f, track.Length),
+                "Re-entry ahead across the track start is cutting");
+
+            // Out-of-bounds skaters are slower and cannot score.
+            Check(DerbyConstants.InfieldSpeedFactor > 0f && DerbyConstants.InfieldSpeedFactor < 1f,
+                "Out-of-bounds skaters are slower (" + DerbyConstants.InfieldSpeedFactor + "x)");
+            Check(DerbyConstants.InfieldSpeedFactor <= 0.7f, "The out-of-bounds slow is clear");
+            Check(!DerbyOutOfBounds.CanScore(true), "An out-of-bounds jammer cannot score");
+            Check(DerbyOutOfBounds.CanScore(false), "A jammer on the track can score");
+
+            // Infield is not a pass-through: outer rail stays solid, infield has a limit.
+            float outer = DerbyWall.Limit;
+            float inner = -(half + DerbyConstants.InfieldDepth);
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(50f), outer, 0.001f, "Outer rail stays solid");
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(-50f), inner, 0.001f, "Infield movement has a limit");
+            Check(inner < -half, "The infield limit is beyond the inside boundary line");
+            Check(DerbyWall.ClampLateralIncludingInfield(-half - 1f) < -half, "A skater can be pushed over the inside line");
+            CheckNear(DerbyWall.ClampLateralIncludingInfield(2f), 2f, 0.001f, "Clamp does nothing inside the lane");
+        }
+
+        // ---------- 20. Pass 5: one monster power per monster, with cooldown ----------
+        private static void CheckMonsterPowers()
+        {
+            Check(DerbyPower.ForSpecies("werewolf") == MonsterPower.Leap, "Werewolf power is a long leap");
+            Check(DerbyPower.ForSpecies("bigfoot") == MonsterPower.Shove, "Bigfoot power is a heavy shove");
+            Check(DerbyPower.ForSpecies("mothman") == MonsterPower.Dust, "Mothman power is blinding dust");
+            Check(DerbyPower.ForSpecies("vampire") == MonsterPower.MistDash, "Vampire power is a mist dash");
+            Check(DerbyPower.ForSpecies("mummy") == MonsterPower.StickyWrap, "Mummy power is a sticky wrap");
+            Check(DerbyPower.ForSpecies("ghoul") == MonsterPower.SlimeTrail, "Ghoul power is a slime trail");
+            Check(DerbyPower.ForSpecies("brute") == MonsterPower.ShoulderCharge, "Brute power is a shoulder charge");
+            Check(DerbyPower.ForSpecies("Jersey Devil") == MonsterPower.WingFlick, "Jersey Devil power is a wing flick");
+
+            // Every monster on the two rosters has one power.
+            string[] roster =
+            {
+                "mummy", "vampire", "skeleton", "ghoul", "brute", "phantom",
+                "werewolf", "bigfoot", "mothman", "Jersey Devil", "chupacabra", "lake monster"
+            };
+            for (int i = 0; i < roster.Length; i++)
+            {
+                MonsterPower power = DerbyPower.ForSpecies(roster[i]);
+                Check(power != MonsterPower.None, "Monster " + roster[i] + " has a power");
+                Check(!string.IsNullOrEmpty(DerbyPower.Name(power)), "Power for " + roster[i] + " has a name");
+                Check(DerbyPower.Cooldown(power) >= 3f && DerbyPower.Cooldown(power) <= 12f,
+                    "Power for " + roster[i] + " has a sensible cooldown (" + DerbyPower.Cooldown(power) + " s)");
+            }
+            Check(DerbyPower.ForSpecies("") == MonsterPower.None, "Unknown species has no power");
+
+            // Cooldown state.
+            DerbyPowerState state = new DerbyPowerState(MonsterPower.Leap);
+            float total = DerbyPower.Cooldown(MonsterPower.Leap);
+            Check(state.Ready && !state.CoolingDown, "Power starts ready");
+            CheckNear(state.ReadyFraction, 1f, 0.001f, "Ready power bar is full");
+            Check(state.TryUse(), "A ready power can be used");
+            Check(!state.Ready && state.CoolingDown, "Using the power starts its cooldown");
+            CheckNear(state.CooldownLeft, total, 0.001f, "Cooldown starts at the full time");
+            Check(!state.TryUse(), "A power cannot be used again during cooldown");
+            state.Tick(total * 0.5f);
+            Check(!state.Ready, "Power is still cooling after half the time");
+            Check(state.ReadyFraction > 0.4f && state.ReadyFraction < 0.6f, "Cooldown bar fills up as it cools");
+            state.Tick(total);
+            Check(state.Ready, "Power is ready after its cooldown");
+            CheckNear(state.CooldownLeft, 0f, 0.001f, "Cooldown ends at zero");
+            state.TryUse();
+            state.Reset();
+            Check(state.Ready, "Power reset clears the cooldown");
+
+            // Grey area: each power is a foul only if the ref sees it.
+            MonsterPower[] powers =
+            {
+                MonsterPower.Leap, MonsterPower.Shove, MonsterPower.Dust, MonsterPower.MistDash,
+                MonsterPower.StickyWrap, MonsterPower.SlimeTrail, MonsterPower.ShoulderCharge, MonsterPower.WingFlick
+            };
+            for (int i = 0; i < powers.Length; i++)
+            {
+                MonsterPower power = powers[i];
+                if (DerbyPower.IsOffensive(power))
+                {
+                    Check(DerbyPower.IsFoul(power, true), DerbyPower.Name(power) + " is a foul when the ref sees it");
+                    Check(!DerbyPower.IsFoul(power, false), DerbyPower.Name(power) + " is no foul when the ref looks away");
+                }
+                else
+                {
+                    Check(!DerbyPower.IsFoul(power, true) && !DerbyPower.IsFoul(power, false),
+                        DerbyPower.Name(power) + " is a movement power, not a foul");
+                }
+            }
+        }
+
+        // ---------- 21. Pass 5: arm break ----------
+        private static void CheckArmBreak()
+        {
+            float elbowChance = DerbyArmBreak.Chance(DirtyMove.Elbow);
+            float chargeChance = DerbyArmBreak.Chance(DirtyMove.BruteCharge);
+            Check(elbowChance > 0f && elbowChance < 0.5f, "Elbow arm break is a rare outcome (" + elbowChance + ")");
+            Check(chargeChance > 0f && chargeChance < 0.5f, "Brute charge arm break is a rare outcome (" + chargeChance + ")");
+            Check(DerbyArmBreak.Chance(DirtyMove.Trip) == 0f, "A trip cannot break an arm");
+            Check(DerbyArmBreak.Chance(DirtyMove.None) == 0f, "A normal hit cannot break an arm");
+
+            // From behind: attacker behind the victim, both facing the same way.
+            Vector3 forward = Vector3.forward;
+            Vector3 attackerToVictim = new Vector3(0f, 0f, 2f);
+            Check(DerbyArmBreak.IsFromBehind(forward, forward, attackerToVictim), "A hit from behind is detected");
+            Check(!DerbyArmBreak.IsFromBehind(forward, -forward, attackerToVictim), "A face-to-face hit is not from behind");
+            Check(!DerbyArmBreak.IsFromBehind(-forward, forward, attackerToVictim), "An attacker facing away is not from behind");
+            Check(!DerbyArmBreak.IsFromBehind(forward, forward, new Vector3(0f, 0f, -2f)), "An attacker in front is not behind");
+
+            // Arm break only out of the ref cone.
+            Check(DerbyArmBreak.CanBreak(DirtyMove.Elbow, true, false, 0f), "An unseen elbow from behind can break an arm");
+            Check(!DerbyArmBreak.CanBreak(DirtyMove.Elbow, true, true, 0f), "An arm break never happens when the ref sees it");
+            Check(!DerbyArmBreak.CanBreak(DirtyMove.Elbow, false, false, 0f), "An elbow from the front cannot break an arm");
+            Check(!DerbyArmBreak.CanBreak(DirtyMove.Elbow, true, false, 0.99f), "A high roll does not break an arm");
+            Check(DerbyArmBreak.CanBreak(DirtyMove.BruteCharge, true, false, 0f), "An unseen brute charge from behind can break an arm");
+            Check(!DerbyArmBreak.CanBreak(DirtyMove.BruteCharge, true, true, 0f), "A seen brute charge does not break an arm");
+            Check(!DerbyArmBreak.CanBreak(DirtyMove.None, true, false, 0f), "A normal hit never breaks an arm");
+
+            // If the ref sees the arm break attempt: major foul and the penalty box.
+            Check(DerbyArmBreak.IsMajorFoul(DirtyMove.Elbow, true, 0.01f), "A seen arm break is a major foul");
+            Check(!DerbyArmBreak.IsMajorFoul(DirtyMove.Elbow, false, 0.01f), "A normal seen elbow is a normal foul");
+            Check(!DerbyArmBreak.IsMajorFoul(DirtyMove.Elbow, true, 0.9f), "A high roll is a normal seen elbow");
+
+            // Arm break: must sub the bench skater, or play down if the bench is hurt.
+            Check(DerbyArmBreak.ChooseAction(false) == InjuryAction.SubBench, "An arm break forces the bench skater in");
+            Check(DerbyArmBreak.ChooseAction(true) == InjuryAction.PlayDown, "With no healthy bench the team plays down");
+
+            // The forced sub replaces any sub in progress and brings the bench skater in for the injured slot.
+            DerbySub sub = new DerbySub();
+            Check(sub.Request(1, DerbyConstants.BenchSlot), "A normal sub can start before the injury");
+            Check(sub.Force(3, DerbyConstants.BenchSlot), "An arm break forces a sub even if one is in progress");
+            Check(sub.InProgress && sub.OutSlot == 3, "The forced sub targets the injured slot");
+            CheckNear(sub.ChangeoverLeft, DerbyConstants.SubChangeoverSeconds, 0.001f, "The forced sub uses the 1 second changeover");
+            Check(!sub.Tick(0.5f), "The forced sub is not done after half a second");
+            Check(sub.Tick(0.5f), "The forced sub completes at one second");
+            sub.Reset();
+            Check(!sub.Force(DerbyConstants.BenchSlot, DerbyConstants.BenchSlot), "An injured bench slot cannot be forced in");
+            Check(!sub.Force(-1, DerbyConstants.BenchSlot), "Invalid injured slot is rejected");
         }
     }
 }

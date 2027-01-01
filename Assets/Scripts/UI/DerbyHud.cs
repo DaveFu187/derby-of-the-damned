@@ -67,7 +67,7 @@ namespace DerbyOfTheDamned
             "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - protect the jammer and hold the pack.\n\nYou control the purple Ghastly Monsters. Press Tab to switch skater.",
             "The first time your jammer passes the whole pack, it scores nothing.\n\nAfter that, each opposing blocker you pass scores 1 point.\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
             "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
-"W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.\n\nTap Space - pump the sprint bar. A full bar gives a short sprint.\n\nSpace - block (pivot and blockers, in the pack).\nE - elbow.   X - trip. Dirty moves. The ref calls a foul only if he sees it.\nB - sub the bench skater in (1 second changeover).\n1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   Q - call off (Lead only).\nEnter / R - restart after the jam.",
+"W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.   Tap Space - pump the sprint bar. A full bar gives a short sprint.\n\nSpace - block (pivot and blockers, in the pack).\nE - elbow.   X - trip.   Q - monster power.\nDirty moves and powers are a foul only if the ref sees it.\nB - sub the bench skater in.   1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   C - call off (Lead only).\nEnter / R - restart after the jam.",
             "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward for a 1 second burst.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
         };
 
@@ -206,7 +206,7 @@ namespace DerbyOfTheDamned
         private void DrawTutorialButton(float w, float h)
         {
             float x = w - 24f - 190f;
-            float y = 24f + 232f + 10f;
+            float y = 24f + 278f + 10f;
             Rect rect = new Rect(x, y, 190f, 34f);
             if (DrawButton(rect, "TUTORIAL  (T)", new Color(0.08f, 0.09f, 0.13f, 0.92f)))
             {
@@ -390,9 +390,9 @@ namespace DerbyOfTheDamned
 
                 float rowY = area.y + 244f;
                 DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK (PACK)  /  TAP TO PUMP SPRINT", _tutorialSmall, TextMain);
-                DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT  JUKE DASH     Q  CALL OFF", _tutorialSmall, TextMain);
+                DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT  JUKE DASH     C  CALL OFF (LEAD)", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 74f, area.width - 32f, 26f), "1 / 2 / 3  PLAYS", _tutorialSmall, ReadyColor);
-                DrawLabel(new Rect(area.x + 16f, rowY + 110f, area.width - 32f, 26f), "E  ELBOW     X  TRIP     B  SUB", _tutorialSmall, new Color(1f, 0.55f, 0.45f, 1f));
+                DrawLabel(new Rect(area.x + 16f, rowY + 110f, area.width - 32f, 26f), "E  ELBOW    X  TRIP    B  SUB    Q  POWER", _tutorialSmall, new Color(1f, 0.55f, 0.45f, 1f));
                 DrawLabel(new Rect(area.x + 16f, rowY + 146f, area.width - 32f, 26f), "ENTER / R  RESTART AFTER THE JAM", _tutorialSmall, TextDim);
             }
             else
@@ -614,7 +614,7 @@ namespace DerbyOfTheDamned
         private void DrawControlPanel(float w)
         {
             const float panelWidth = 310f;
-            const float panelHeight = 232f;
+            const float panelHeight = 278f;
             float x = w - panelWidth - 24f;
             float y = 24f;
             DrawPanel(new Rect(x, y, panelWidth, panelHeight), PanelColor);
@@ -633,6 +633,14 @@ namespace DerbyOfTheDamned
             if (_game.State == JamState.RoundOver)
             {
                 statusLine = "Round over";
+            }
+            else if (skater.OutOfBounds)
+            {
+                statusLine = "OUT OF BOUNDS - RE-ENTER BEHIND";
+            }
+            else if (skater.IsInjured)
+            {
+                statusLine = "INJURED - OUT FOR THE JAM";
             }
             else if (skater.Role == SkaterRole.Jammer)
             {
@@ -690,6 +698,23 @@ namespace DerbyOfTheDamned
                 : _game.BenchName.ToUpper();
             Color benchColor = _game.PlayerSubInProgress ? ReadyColor : TextMain;
             DrawLabel(new Rect(x + 16f, benchY + 20f, panelWidth - 32f, 26f), benchText, _label, benchColor);
+
+            // Monster power: one small power per monster, key Q, on a cooldown bar.
+            float powerY = y + 230f;
+            DrawLabel(new Rect(x + 16f, powerY, panelWidth - 32f, 18f), "POWER  Q  -  " + _game.ControlledPowerName, _panelTitle, TextDim);
+            Rect powerBar = new Rect(x + 16f, powerY + 22f, panelWidth - 32f, 14f);
+            DrawRect(powerBar, new Color(1f, 1f, 1f, 0.09f));
+            float powerFill = Mathf.Clamp01(_game.ControlledPowerFraction);
+            Color powerColor = _game.ControlledPowerReady ? ReadyColor : new Color(0.72f, 0.5f, 0.9f, 0.95f);
+            if (powerFill > 0f) DrawRect(new Rect(powerBar.x, powerBar.y, powerBar.width * powerFill, powerBar.height), powerColor);
+            if (_game.ControlledPowerReady)
+            {
+                DrawLabel(powerBar, "READY", _tutorialSmall, new Color(0.04f, 0.06f, 0.1f, 1f));
+            }
+            else
+            {
+                DrawLabel(powerBar, PlaySeconds(_game.ControlledPowerCooldownLeft), _tutorialSmall, new Color(0.85f, 0.85f, 0.92f, 1f));
+            }
         }
 
         private void DrawControlsBar(float w, float h)
@@ -702,12 +727,12 @@ namespace DerbyOfTheDamned
 
             DrawLabel(
                 new Rect(x + 8f, y + 6f, width - 16f, 26f),
-                "MOVE  W A S D / Arrows     BRAKE  S / Down     JUKE DASH  Left Shift     BLOCK  Space     SPRINT  tap Space to pump     SWITCH  Tab     SUB  B",
+                "MOVE  W A S D / Arrows     BRAKE  S / Down     JUKE DASH  Left Shift     BLOCK  Space     SPRINT  tap Space to pump     POWER  Q     SWITCH  Tab     SUB  B",
                 _controls,
                 TextMain);
             DrawLabel(
                 new Rect(x + 8f, y + 34f, width - 16f, 26f),
-                "DIRTY  E Elbow    X Trip  (foul only if the ref sees it)     PLAYS  1 Wall    2 Whip    3 Waterfall     CALL OFF Q",
+                "DIRTY  E Elbow    X Trip    POWER  Q  (foul only if the ref sees it)     PLAYS  1 Wall    2 Whip    3 Waterfall     CALL OFF  C",
                 _controls,
                 new Color(1f, 0.68f, 0.58f, 1f));
             DrawLabel(

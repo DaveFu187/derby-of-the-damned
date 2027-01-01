@@ -353,3 +353,58 @@ Not viewed in Play mode: this pass was checked by headless slice checks only.
    should send skaters flying further.
 
 Not viewed in Play mode: this pass was checked by headless slice checks only.
+
+## Pass 5 update (harder AI, rail slam, out of bounds, monster powers, arm break)
+
+- **Harder AI.** Cryptids blockers now hunt the opposing jammer: wider chase
+  range (`DerbyAI.ShouldChaseJammer`), an intercept lead point
+  (`DerbyAI.InterceptLead`) so they line up hits at speed, and body blocks on
+  contact. They check the ref cone before an elbow or trip and hold off when the
+  ref is watching (`DerbyAI.CanSneakDirtyMove`). They aim to shove a jammer near
+  the inside line into the infield (`DerbyAI.ShouldShoveOut`). AI also uses its
+  monster power when the ref is not looking.
+- **Rail slam.** Hard hits into the outer rail now stun longer (up to 2.8 s,
+  `DerbyWall.WallStun`) with bigger knockback and shake. Hard hits
+  (`RailCrunchMinSpeed`) show a `CRUNCH!` banner with dust, thud and screen
+  shake. Bigger hits give bigger reactions.
+- **Out of bounds.** The inside boundary line can now be crossed into the
+  infield (`DerbyWall.ClampLateralIncludingInfield`). Crossing it shows
+  `OUT OF BOUNDS`, removes the skater from the pack, slows him
+  (`InfieldSpeedFactor` 0.55) and stops a jammer scoring. He must re-enter
+  behind his exit point (`DerbyOutOfBounds.IsLegalReEntry`). Re-entering ahead
+  is cutting the track and a foul when the ref sees it. AI steers back behind
+  the exit point.
+- **Monster powers.** One power per monster on key **Q** with a cooldown bar in
+  the control panel (`DerbyPower`, `DerbyPowerState`). Werewolf leap, bigfoot
+  heavy shove, mothman blinding dust, vampire mist dash, mummy sticky wrap,
+  ghoul slime trail, brute shoulder charge, Jersey Devil wing flick. Foul only
+  when the ref sees the target, same as elbows. Call off moved to **C**.
+- **Arm break.** A dirty elbow or brute charge from behind, out of the ref
+  cone, can break the victim's arm (rare roll, `DerbyArmBreak`). The victim is
+  out for the rest of the jam. His team must sub the bench skater after the 1 s
+  changeover, or play a skater down if the bench is hurt. If the ref sees it,
+  it is a major foul and the penalty box.
+- `DerbySliceChecks` now runs 1095 checks (AI chase/hit and ref judgement, rail
+  slam stun scaling, out of bounds and cutting, one power per monster with
+  cooldown, arm break only out of the cone, forced injury sub). Batch run:
+  1095 passed, 0 failed.
+
+### Pass 5: what to check in Play mode
+
+1. AI: let the Cryptids pack catch your jammer. Blockers should chase, hit at
+   speed, and stop your jammer's speed. Watch them elbow or trip when the ref is
+   not looking, and hold off when the ref cone is on them.
+2. Rail slam: hit a skater hard into the outer rail. Expect `CRUNCH!`, dust,
+   shake, and a stun of up to about 3 s.
+3. Out of bounds: get shoved over the inside line. Expect the `OUT OF BOUNDS`
+   banner and slower skating. Re-enter behind your exit point; re-enter ahead
+   and check if the ref calls `CUTTING`.
+4. Powers: press Q with each monster. The power bar should drain and refill.
+   Use an offensive power inside the ref cone to see the foul, and outside it
+   to see nothing happen.
+5. Arm break: elbow (or brute charge) an opponent from behind outside the ref
+   cone. Rarely the `ARM BREAK!` banner shows, the victim leaves the jam and a
+   forced sub runs. With the ref watching, expect `MAJOR FOUL!` and the box.
+6. Controls: Q is now the monster power; call off is on C.
+
+Not viewed in Play mode: this pass was checked by headless slice checks only.
