@@ -74,6 +74,7 @@ namespace DerbyOfTheDamned
         public bool AllowReverse;   // only the Waterfall play sets this
         public DirtyMove Dirty;     // AI asks for a dirty move (Pass 5)
         public bool PowerPressed;   // edge-triggered monster power (Pass 5)
+        public bool BackSkating;    // player holds back: face up the track, move back (Pass 6)
 
         // Direct (player) control: move along a flat world direction, camera-relative.
         public bool DirectMove;
@@ -97,9 +98,10 @@ namespace DerbyOfTheDamned
         // is 19.5 ft. Track footprint is 88 ft x 53 ft. A 10 ft officials lane rings it.
         public const float TrackHalfStraight = 17.5f;   // half of the 35 ft straight
         public const float InnerArcRadius = 12.5f;
-        public const float OuterArcRadius = 26.5f;
-        public const float TrackRadius = (InnerArcRadius + OuterArcRadius) * 0.5f; // 19.5 ft
-        public const float TrackWidth = OuterArcRadius - InnerArcRadius;           // 14 ft
+        // Pass 6: wider track. Two 10 ft lanes (20 ft total) around the centerline.
+        public const float OuterArcRadius = 32.5f;
+        public const float TrackRadius = (InnerArcRadius + OuterArcRadius) * 0.5f; // 22.5 ft
+        public const float TrackWidth = OuterArcRadius - InnerArcRadius;           // 20 ft
         public const float TrackHalfWidth = TrackWidth * 0.5f;                    // 7 ft
         public const float OfficialsLane = 10f;
         public const float TrackEdgeMargin = 1.0f;
@@ -199,13 +201,16 @@ namespace DerbyOfTheDamned
         public const float RefLookAheadS = 9f;          // aim point ahead on the track
 
         // Dirty moves and fouls (Pass 4).
-        public const float ElbowRange = 3.2f;
-        public const float ElbowImpulse = 12.5f;
+        // Pass 6: longer reach and a wider hit arc so dirty moves clearly land.
+        public const float ElbowRange = 4.8f;
+        public const float ElbowImpulse = 14.0f;
         public const float ElbowStumbleSeconds = 0.9f;
-        public const float ElbowSlowFactor = 0.45f;
+        public const float ElbowSlowFactor = 0.4f;
         public const float ElbowCooldown = 1.1f;
-        public const float TripRange = 3.0f;
-        public const float TripImpulse = 8.5f;
+        public const float TripRange = 4.6f;
+        public const float TripImpulse = 10.0f;
+        public const float DirtyHitConeDot = -0.25f;
+        public const float DirtyHitFlashSeconds = 0.3f;
         public const float TripKnockdownSeconds = 1.5f;
         public const float TripCooldown = 1.4f;
         public const float PenaltySeconds = 15f;
@@ -229,7 +234,7 @@ namespace DerbyOfTheDamned
         public const float InfieldReEnterTargetBehind = 1.6f;
         public const float AiChaseRangeBehind = 16f;
         public const float AiChaseRangeAhead = 18f;
-        public const float ShoveOutLateralThreshold = -3.2f;
+        public const float ShoveOutLateralThreshold = -6f;
         public const float ArmBreakElbowChance = 0.22f;
         public const float ArmBreakChargeChance = 0.35f;
 
@@ -271,7 +276,24 @@ namespace DerbyOfTheDamned
 
         // Camera: true isometric angle, orthographic.
         public const float CameraYawDegrees = 45f;
-        public const float CameraPitchDegrees = 35f;
+        public const float CameraPitchDegrees = 26f;
+        public const float CameraOrbitSensitivity = 4f;
+        public const float CameraOrbitDeadZone = 0.03f;
+
+        // Pass 6: back skating, pump momentum, soft inside edge.
+        public const float BackSkateSpeedFactor = 0.72f;
+        public const float SprintTapPush = 2.2f;
+        public const float SprintMomentumPerTap = 0.09f;
+        public const float SprintMomentumDecayPerSecond = 0.45f;
+        public const float SprintGlideSeconds = 0.7f;
+        public const float SprintGlideMaxMultiplier = 1.14f;
+        public const float SprintGlideAcceleration = 12f;
+        public const float SprintGlideMinMomentum = 0.08f;
+        public const float SoftEdgeBand = 2f;
+        public const float SoftEdgeSpeedFactor = 0.8f;
+        public const float SoftEdgeNudge = 3.5f;
+        public const float SoftEdgeBreakSpeed = 7f;
+        public const float SoftEdgeNudgeCooldown = 0.25f;
         public const float CameraDistance = 300f;
         public const float CameraFitPadding = 3f;
 
@@ -407,10 +429,18 @@ namespace DerbyOfTheDamned
         public float CooldownLeft;  // seconds until taps count again
         public float SinceTap;      // seconds since the last accepted tap
         public bool LastPumpAccepted;
+        public float Momentum;      // 0..1 pump momentum (Pass 6)
+        public float GlideLeft;     // seconds of momentum glide left
+        public float GlideStrength; // 0..1 strength of the current glide
 
         public bool IsBoosting { get { return BoostLeft > 0f; } }
         public bool IsCoolingDown { get { return CooldownLeft > 0f; } }
         public bool IsFull { get { return Charge >= 0.999f; } }
+        public bool IsGliding { get { return GlideLeft > 0f; } }
+        public float GlideFactor
+        {
+            get { return 1f + (DerbyConstants.SprintGlideMaxMultiplier - 1f) * Mathf.Clamp01(GlideStrength); }
+        }
 
         public void Reset()
         {
@@ -418,6 +448,9 @@ namespace DerbyOfTheDamned
             BoostLeft = 0f;
             CooldownLeft = 0f;
             SinceTap = 0f;
+            Momentum = 0f;
+            GlideLeft = 0f;
+            GlideStrength = 0f;
             LastPumpAccepted = false;
         }
 
@@ -428,10 +461,15 @@ namespace DerbyOfTheDamned
             if (IsBoosting || IsCoolingDown) return false;
             LastPumpAccepted = true;
             Charge = Mathf.Min(1f, Charge + DerbyConstants.SprintPumpPerTap);
+            Momentum = Mathf.Min(1f, Momentum + DerbyConstants.SprintMomentumPerTap);
+            GlideLeft = 0f;
+            GlideStrength = 0f;
             SinceTap = 0f;
             if (Charge >= 1f)
             {
                 BoostLeft = DerbyConstants.SprintDuration;
+                // The full bar turns into the sprint; the leftover pump is spent.
+                Momentum = 0f;
                 return true;
             }
             return false;
@@ -459,12 +497,35 @@ namespace DerbyOfTheDamned
                 return;
             }
 
-            if (Charge > 0f)
+            if (GlideLeft > 0f)
+            {
+                GlideLeft = Mathf.Max(0f, GlideLeft - dt);
+                if (GlideLeft <= 0f) GlideStrength = 0f;
+            }
+
+            if (Charge > 0f || Momentum > 0f)
             {
                 SinceTap += dt;
                 if (SinceTap > DerbyConstants.SprintPumpWindow)
                 {
-                    Charge = Mathf.Max(0f, Charge - DerbyConstants.SprintPumpDecayPerSecond * dt);
+                    if (Charge > 0f)
+                    {
+                        Charge = Mathf.Max(0f, Charge - DerbyConstants.SprintPumpDecayPerSecond * dt);
+                    }
+                    if (Momentum > 0f)
+                    {
+                        if (GlideLeft <= 0f && Momentum >= DerbyConstants.SprintGlideMinMomentum)
+                        {
+                            // Tapping stopped: momentum carries into a short glide.
+                            GlideLeft = DerbyConstants.SprintGlideSeconds * Mathf.Clamp01(Momentum);
+                            GlideStrength = Mathf.Clamp01(Momentum);
+                            Momentum = 0f;
+                        }
+                        else if (GlideLeft <= 0f)
+                        {
+                            Momentum = Mathf.Max(0f, Momentum - DerbyConstants.SprintMomentumDecayPerSecond * dt);
+                        }
+                    }
                 }
             }
         }
@@ -660,6 +721,26 @@ namespace DerbyOfTheDamned
             float outer = Limit;
             float inner = -(DerbyConstants.TrackHalfWidth + DerbyConstants.InfieldDepth);
             return Mathf.Clamp(lateral, inner, outer);
+        }
+
+        /// <summary>Pass 6: start of the soft edge band (2 ft before the inside line).</summary>
+        public static float SoftEdgeLimit
+        {
+            get { return -(DerbyConstants.TrackHalfWidth - DerbyConstants.SoftEdgeBand); }
+        }
+
+        /// <summary>Pass 6: a gentle drift stops at the soft edge; a hard push passes through.</summary>
+        public static float ClampSoftEdge(float projectedLateral, bool hardPush)
+        {
+            if (hardPush) return projectedLateral;
+            if (projectedLateral < SoftEdgeLimit) return SoftEdgeLimit;
+            return projectedLateral;
+        }
+
+        /// <summary>Pass 6: a shove or hard hit breaks past the soft edge into the infield.</summary>
+        public static bool IsHardPush(float inwardImpulseSpeed)
+        {
+            return inwardImpulseSpeed >= DerbyConstants.SoftEdgeBreakSpeed;
         }
     }
 
@@ -882,6 +963,85 @@ namespace DerbyOfTheDamned
         public void Reset()
         {
             CooldownLeft = 0f;
+        }
+    }
+
+    /// <summary>Pass 6 dirty hit reach and clear feedback.</summary>
+    public static class DerbyDirty
+    {
+        public const string ElbowKey = "E";
+        public const string TripKey = "X";
+
+        public static bool CanReach(Vector3 attackerForward, Vector3 toTarget, float range)
+        {
+            toTarget.y = 0f;
+            attackerForward.y = 0f;
+            float distance = toTarget.magnitude;
+            if (distance > range) return false;
+            if (distance < 0.001f) return true;
+            if (attackerForward.sqrMagnitude < 0.0001f) return false;
+            return Vector3.Dot(attackerForward.normalized, toTarget / distance) >= DerbyConstants.DirtyHitConeDot;
+        }
+
+        public static string PopupName(DirtyMove move)
+        {
+            if (move == DirtyMove.Elbow) return "ELBOW!";
+            if (move == DirtyMove.Trip) return "TRIP!";
+            return "MISS";
+        }
+
+        public static string KeyLabel(DirtyMove move)
+        {
+            if (move == DirtyMove.Elbow) return ElbowKey;
+            if (move == DirtyMove.Trip) return TripKey;
+            return "-";
+        }
+
+        /// <summary>HUD status for one dirty move: cooldown, last hit/miss, or ready.</summary>
+        public static string StatusText(float cooldownLeft, bool recentFeedback, bool recentHit)
+        {
+            if (cooldownLeft > 0f) return "COOLDOWN " + cooldownLeft.ToString("0.0") + "s";
+            if (recentFeedback) return recentHit ? "HIT!" : "MISS";
+            return "READY";
+        }
+    }
+
+    /// <summary>Pass 6 back skating: face up the track and move backwards.</summary>
+    public static class DerbyBackSkate
+    {
+        public static bool IsBackSkating(bool backHeld, bool forwardHeld)
+        {
+            return backHeld && !forwardHeld;
+        }
+
+        public static float FacingHeading(bool backSkating, float trackTangentHeading, float moveHeading)
+        {
+            return backSkating ? trackTangentHeading : moveHeading;
+        }
+    }
+
+    /// <summary>Pass 6 mouse/controller camera orbit math.</summary>
+    public static class DerbyOrbit
+    {
+        public static float ApplyLookYaw(float yawDegrees, float lookInput, float degreesPerUnit, float deadZone)
+        {
+            if (Mathf.Abs(lookInput) <= Mathf.Max(0f, deadZone)) return Wrap(yawDegrees);
+            return Wrap(yawDegrees + lookInput * degreesPerUnit);
+        }
+
+        public static float Wrap(float yawDegrees)
+        {
+            return Mathf.Repeat(yawDegrees + 180f, 360f) - 180f;
+        }
+
+        public static Quaternion Rotation(float pitchDegrees, float baseYawDegrees, float orbitYawDegrees)
+        {
+            return Quaternion.Euler(pitchDegrees, baseYawDegrees + orbitYawDegrees, 0f);
+        }
+
+        public static bool IsResetPressed(bool homeKey, bool middleMouse)
+        {
+            return homeKey || middleMouse;
         }
     }
 

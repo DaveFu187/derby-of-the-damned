@@ -12,12 +12,12 @@ namespace DerbyOfTheDamned
     public static class SkaterAI
     {
         // Lanes across the 14 ft skating lane (lateral: negative = inside, positive = outside).
-        private static readonly float[] JammerLanes = { -4.2f, -2.1f, 0f, 2.1f, 4.2f };
-        private static readonly float[] WallLaneOffsets = { -3.2f, -1.1f, 1.1f, 3.2f };
-        private static readonly float[] DefenseLanes = { -4.2f, -2.4f, -0.7f, 0.9f };
+        private static readonly float[] JammerLanes = { -6.0f, -3.0f, 0f, 3.0f, 6.0f };
+        private static readonly float[] WallLaneOffsets = { -4.6f, -1.6f, 1.6f, 4.6f };
+        private static readonly float[] DefenseLanes = { -6.0f, -3.4f, -1.0f, 1.2f };
 
         // Wall lanes around the opposing jammer's lane, per formation slot (0 = pivot, 1..3 = blockers).
-        private static readonly float[] BlockLaneOffsets = { 0f, -1.8f, 1.8f, 0f };
+        private static readonly float[] BlockLaneOffsets = { 0f, -2.4f, 2.4f, 0f };
         // How much further ahead of the jammer each defender sets up. The pivot leads.
         private static readonly float[] BlockLeadExtra = { 1.3f, 0f, 0f, -1.7f };
 

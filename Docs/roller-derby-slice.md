@@ -480,3 +480,30 @@ active or cooling down.
   foul banner and penalty box.
 - `DerbySliceChecks` adds AI/contact, rail slam, out-of-bounds/cutting,
   monster power/cooldown and arm break/injury-sub checks: 1095 passed, 0 failed.
+
+## Pass 6 update
+
+- Back skating: `DerbyBackSkate` (`IsBackSkating`, `FacingHeading`),
+  `Skater.IsBackSkating`, `SkaterInput.BackSkating`. Direct move holds the
+  track tangent heading while moving back at `BackSkateSpeedFactor`; sprite
+  `flipX` shows the flag. AI reverse (Waterfall) sets it too.
+- Pump momentum: `DerbySprint` adds `Momentum`, `GlideLeft`, `GlideStrength`,
+  `IsGliding`, `GlideFactor`; each tap adds `SprintTapPush` via
+  `DerbyGame.HandleSprintPump`, and `UpdateSprintGlide` applies the short
+  glide boost and push. HUD bar shows `GLIDE`.
+- Camera: `CameraPitchDegrees` 26, `DerbyOrbit` (`ApplyLookYaw`, `Rotation`,
+  `IsResetPressed`). `DerbyGame.HandleCameraOrbit` reads `Mouse X` and `Look X`
+  (new axes in `InputManager.asset`), Home or middle mouse resets,
+  `UpdateCameraPose` follows the controlled skater. WASD stays camera-relative
+  via `DerbyControls`; left stick uses the existing Horizontal/Vertical axes.
+- Dirty hits: `ElbowRange` 4.8, `TripRange` 4.6, `DirtyHitConeDot` -0.25,
+  `DerbyDirty` (`CanReach`, `PopupName`, `KeyLabel`, `StatusText`). Landing
+  shows popup, flash, dust and thud; `TryPlayerDirty` records HIT/MISS for the
+  HUD lines (`ElbowStatus`, `TripStatus`).
+- Wider track / soft edge: `OuterArcRadius` 32.5, `TrackWidth` 20,
+  `TrackRadius` 22.5. `DerbyWall.SoftEdgeLimit`, `ClampSoftEdge`, `IsHardPush`;
+  `Skater.MoveToRawPosition` slows and nudges back in the 2 ft band unless
+  `ImpulseVelocity` inward is past `SoftEdgeBreakSpeed` (or the skater is
+  knocked down/stunned/held).
+- `DerbySliceChecks` adds back skate, momentum glide, mouse orbit/dead zone,
+  dirty reach/status, soft edge and wider track checks: 1174 passed, 0 failed.

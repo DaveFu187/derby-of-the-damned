@@ -108,6 +108,12 @@ namespace DerbyOfTheDamned
         }
         private readonly List<SlimePatch> _slimePatches = new List<SlimePatch>();
 
+        // Pass 6: camera orbit and dirty move feedback.
+        private float _orbitYaw;
+        private DirtyMove _dirtyLastMove = DirtyMove.None;
+        private bool _dirtyLastHit;
+        private float _dirtyFeedbackTimer;
+
         // Tutorial overlay
         private bool _tutorialOpen;
         private int _tutorialStep;
@@ -235,6 +241,21 @@ namespace DerbyOfTheDamned
             return _referee != null && DerbyFouls.RefSees(targetPosition, _referee.Position, _referee.Forward);
         }
 
+        // ---------- Pass 6 read-only state (HUD reads these) ----------
+        public float OrbitYaw { get { return _orbitYaw; } }
+        public bool SprintGliding { get { return _sprint.IsGliding; } }
+        public float SprintGlideLeft { get { return _sprint.GlideLeft; } }
+        public string ElbowStatus { get { return DirtyStatusFor(DirtyMove.Elbow); } }
+        public string TripStatus { get { return DirtyStatusFor(DirtyMove.Trip); } }
+        public string DirtyStatusFor(DirtyMove move)
+        {
+            Skater skater = ControlledSkater;
+            if (skater == null) return "-";
+            float cooldown = move == DirtyMove.Elbow ? skater.ElbowCooldown : skater.TripCooldown;
+            bool recent = _dirtyFeedbackTimer > 0f && _dirtyLastMove == move;
+            return DerbyDirty.StatusText(cooldown, recent, _dirtyLastHit);
+        }
+
         // ---------- Sprint (HUD reads these) ----------
         public float SprintCharge { get { return _sprint.Charge; } }
         public bool SprintActive { get { return _sprint.IsBoosting; } }
@@ -321,7 +342,7 @@ namespace DerbyOfTheDamned
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = new Color(0.045f, 0.05f, 0.065f, 1f);
             // Classic isometric angle: yaw 45, pitch 35, looking down at the rink.
-            _camera.transform.rotation = Quaternion.Euler(DerbyConstants.CameraPitchDegrees, DerbyConstants.CameraYawDegrees, 0f);
+            _camera.transform.rotation = DerbyOrbit.Rotation(DerbyConstants.CameraPitchDegrees, DerbyConstants.CameraYawDegrees, 0f);
             _camera.transform.position = new Vector3(0f, 0f, 0f) - _camera.transform.forward * DerbyConstants.CameraDistance;
             _cameraBasePosition = _camera.transform.position;
             FitCamera();
@@ -547,6 +568,8 @@ namespace DerbyOfTheDamned
             _shakeTimer = 0f;
             _shakeStrength = 0f;
             _slimePatches.Clear();
+            _dirtyLastMove = DirtyMove.None;
+            _dirtyFeedbackTimer = 0f;
 
             for (int t = 0; t < 2; t++)
             {
@@ -674,9 +697,11 @@ namespace DerbyOfTheDamned
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt <= 0f) return;
 
+            HandleCameraOrbit();
             UpdateBannerTimer(dt);
             _noLeadWarnTimer = Mathf.Max(0f, _noLeadWarnTimer - dt);
             _manualSwitchGrace = Mathf.Max(0f, _manualSwitchGrace - dt);
+            _dirtyFeedbackTimer = Mathf.Max(0f, _dirtyFeedbackTimer - dt);
 
             if (_state == JamState.RoundOver)
             {
@@ -723,6 +748,7 @@ namespace DerbyOfTheDamned
             HandlePlayKeys();
             HandleSubKey();
             _sprint.Tick(dt);
+            UpdateSprintGlide(dt);
             if (Input.GetKeyDown(KeyCode.C)) TryPlayerCallOff();
             if (Input.GetKeyDown(KeyCode.Q)) TryPlayerPower();
             if (_state != JamState.Jam) return;
@@ -770,9 +796,60 @@ namespace DerbyOfTheDamned
 
         private void LateUpdate()
         {
+            UpdateCameraPose();
             FitCamera();
             UpdatePlayLines();
             UpdateScreenShake();
+        }
+
+        // ---------- Pass 6: camera orbit (mouse / right stick) ----------
+        private void HandleCameraOrbit()
+        {
+            float lookX = ReadAxisSafe("Mouse X") + ReadAxisSafe("Look X");
+            _orbitYaw = DerbyOrbit.ApplyLookYaw(
+                _orbitYaw, lookX, DerbyConstants.CameraOrbitSensitivity, DerbyConstants.CameraOrbitDeadZone);
+            bool reset = DerbyOrbit.IsResetPressed(Input.GetKeyDown(KeyCode.Home), Input.GetMouseButtonDown(2));
+            if (reset) _orbitYaw = 0f;
+        }
+
+        private static float ReadAxisSafe(string axisName)
+        {
+            try
+            {
+                return Input.GetAxisRaw(axisName);
+            }
+            catch (System.ArgumentException)
+            {
+                return 0f;
+            }
+        }
+
+        private void UpdateCameraPose()
+        {
+            if (_camera == null) return;
+            Quaternion rotation = DerbyOrbit.Rotation(
+                DerbyConstants.CameraPitchDegrees, DerbyConstants.CameraYawDegrees, _orbitYaw);
+            Vector3 pivot = Vector3.zero;
+            Skater controlled = ControlledSkater;
+            if (controlled != null && controlled.IsOnRink) pivot = controlled.GroundPosition;
+            _cameraBasePosition = pivot - rotation * Vector3.forward * DerbyConstants.CameraDistance;
+            _camera.transform.rotation = rotation;
+            _camera.transform.position = _cameraBasePosition;
+        }
+
+        // ---------- Pass 6: pump momentum glide ----------
+        private void UpdateSprintGlide(float dt)
+        {
+            bool gliding = _sprint.IsGliding;
+            if (gliding)
+            {
+                Skater controlled = ControlledSkater;
+                if (controlled != null && controlled.IsOnRink)
+                {
+                    controlled.ApplySpeedBoost(_sprint.GlideFactor, 0.12f);
+                    controlled.AddImpulse(controlled.Forward * (DerbyConstants.SprintGlideAcceleration * _sprint.GlideStrength * dt));
+                }
+            }
         }
 
         private SkaterInput ReadPlayerInput()
@@ -797,6 +874,18 @@ namespace DerbyOfTheDamned
             input.BlockPressed = Input.GetKeyDown(KeyCode.Space);
             input.AllowReverse = false;
 
+            // Pass 6: controller left stick steers too (same screen-relative motion).
+            float padX = ReadAxisSafe("Horizontal");
+            float padY = ReadAxisSafe("Vertical");
+            if (Mathf.Abs(padX) > 0.2f) horizontal = Mathf.Clamp(padX, -1f, 1f);
+            if (Mathf.Abs(padY) > 0.2f) vertical = Mathf.Clamp(padY, -1f, 1f);
+            input.Throttle = vertical;
+            input.Steer = horizontal;
+            input.MoveDirection = DerbyControls.CameraRelativeDirection(_camera.transform.rotation, horizontal, vertical);
+
+            // Pass 6: hold back (S / stick down) to face up the track and skate backwards.
+            input.BackSkating = DerbyBackSkate.IsBackSkating(vertical < -0.5f, vertical > 0.5f);
+
             // Tap Space to pump the skates. A full stamina bar starts a short sprint.
             // Blockers still block with Space on the same tap.
             if (input.BlockPressed) HandleSprintPump();
@@ -815,6 +904,8 @@ namespace DerbyOfTheDamned
             }
             else if (_sprint.LastPumpAccepted)
             {
+                // Pass 6: every accepted pump tap gives a small push.
+                controlled.AddImpulse(controlled.Forward * DerbyConstants.SprintTapPush);
                 DerbySfx.PlayPump(controlled.GroundPosition);
             }
         }
@@ -1799,7 +1890,20 @@ namespace DerbyOfTheDamned
 
         public bool TryPlayerDirty(DirtyMove move)
         {
-            return TryDirtyMove(ControlledSkater, move);
+            Skater skater = ControlledSkater;
+            _dirtyLastMove = move;
+            _dirtyFeedbackTimer = 0.8f;
+            bool onCooldown = skater != null &&
+                (move == DirtyMove.Elbow ? skater.ElbowCooldown > 0f : skater.TripCooldown > 0f);
+            bool hit = TryDirtyMove(skater, move);
+            _dirtyLastHit = hit;
+            if (!hit)
+            {
+                string name = DerbyDirty.PopupName(move).TrimEnd('!');
+                AddBanner(onCooldown ? name + " COOLDOWN" : "MISS - " + name, new Color(0.75f, 0.78f, 0.84f));
+                DerbySfx.PlayPump(skater != null ? skater.GroundPosition : Vector3.zero);
+            }
+            return hit;
         }
 
         public bool TryDirtyMove(Skater attacker, DirtyMove move)
@@ -1825,7 +1929,8 @@ namespace DerbyOfTheDamned
                 to.y = 0f;
                 float distance = to.magnitude;
                 if (distance > bestDistance) continue;
-                if (distance > 0.001f && Vector3.Dot(attacker.Forward, to / distance) < 0.1f) continue;
+                // Pass 6: longer reach and a wider hit arc so dirty moves clearly land.
+                if (!DerbyDirty.CanReach(attacker.Forward, to, range)) continue;
                 bestDistance = distance;
                 target = candidate;
             }
@@ -1846,10 +1951,14 @@ namespace DerbyOfTheDamned
             bool fromBehind = DerbyArmBreak.IsFromBehind(attacker.Forward, target.Forward, target.GroundPosition - attacker.GroundPosition);
             float roll = Random.value;
 
+            AddBanner(DerbyDirty.PopupName(move), new Color(1f, 0.78f, 0.4f));
+            target.Flash(DerbyConstants.DirtyHitFlashSeconds);
+            DustPuff.Spawn(target.GroundPosition, 1.0f);
+
             if (move == DirtyMove.Elbow)
             {
                 target.ApplyDirtyStumble(push * DerbyConstants.ElbowImpulse);
-                DerbySfx.PlayPump(target.GroundPosition);
+                DerbySfx.PlayThud(target.GroundPosition);
 
                 // Pass 5: a dirty elbow from behind can go further and break the arm (rare).
                 if (fromBehind && roll < DerbyArmBreak.Chance(DirtyMove.Elbow))
@@ -1863,7 +1972,7 @@ namespace DerbyOfTheDamned
             else
             {
                 target.ApplyKnockdown(push * DerbyConstants.TripImpulse);
-                DerbySfx.PlayPump(target.GroundPosition);
+                DerbySfx.PlayThud(target.GroundPosition);
                 if (refSees) CallFoul(attacker, "TRIP", false);
             }
             return true;

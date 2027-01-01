@@ -408,3 +408,55 @@ Not viewed in Play mode: this pass was checked by headless slice checks only.
 6. Controls: Q is now the monster power; call off is on C.
 
 Not viewed in Play mode: this pass was checked by headless slice checks only.
+
+## Pass 6 update (back skate, pump momentum, mouse orbit, dirty hits, wider track)
+
+- **Back skating.** Hold **S** (or stick down) to skate backwards: the skater
+  keeps facing up the track while moving back, at 0.72x speed
+  (`DerbyBackSkate`, `BackSkateSpeedFactor`). The sprite flips X for now as the
+  back-skate flag.
+- **Pump momentum.** Each accepted Space pump tap gives a small push
+  (`SprintTapPush`) and builds momentum. A full bar still gives the sprint.
+  When tapping stops, momentum turns into a short glide (up to 0.7 s,
+  `SprintGlideSeconds`) with a small speed boost. The sprint bar reads `GLIDE`
+  while it runs (`DerbySprint.GlideLeft`, `GlideFactor`).
+- **Camera.** Lower isometric view: pitch 26 deg, yaw 45 deg. The camera orbits
+  around the controlled skater. Move the mouse (or right stick) to orbit the
+  yaw; a small dead zone stops drift. **Home** or **middle mouse click** snaps
+  the camera back. WASD steering stays screen-relative, and two keys give a
+  diagonal. Left stick steers, right stick looks (new `Look X` / `Look Y` axes
+  in `ProjectSettings/InputManager.asset`). Keyboard play needs no mouse.
+- **Dirty hits.** Pass 5 reaches were too short and the front cone too narrow,
+  so E/X looked dead. Elbow reach is 4.8 ft, trip reach is 4.6 ft, and the hit
+  arc is wider (`DerbyDirty.CanReach`). A land shows `ELBOW!` / `TRIP!`, a
+  thud, a hit flash and dust; elbow stumbles, trip knocks down. A miss shows
+  `MISS - ELBOW`. The control panel shows `E ELBOW` and `X TRIP` with
+  `READY`, cooldown time, `HIT!` or `MISS`. Keys are still **E** and **X** and
+  are printed on the controls bar.
+- **Wider track and soft edge.** The track lane is now 20 ft wide (two 10 ft
+  lanes), outside arc radius 32.5 ft, centerline radius 22.5 ft. The last 2 ft
+  before the inside line is a soft edge: gentle skating slows and is nudged
+  back (`DerbyWall.ClampSoftEdge`). Only a shove or hard hit
+  (`SoftEdgeBreakSpeed`) knocks a skater out of bounds. The cutting rule is
+  unchanged.
+- `DerbySliceChecks` now runs 1174 checks (back skating, momentum glide,
+  orbit camera and dead zone, dirty reach and HUD status, soft edge, wider
+  track). Batch run: 1174 passed, 0 failed.
+
+### Pass 6: what to check in Play mode
+
+1. Back skate: hold S. The skater should face up the track and move back
+   slower, with the sprite flipped.
+2. Pump: tap Space a few times. The bar fills, each tap pushes a little, and
+   after you stop the bar shows `GLIDE` and the skater carries on briefly.
+3. Camera: move the mouse to orbit around your skater. Check the dead zone,
+   Home and middle mouse reset, and that WASD still steers on screen after an
+   orbit. Try a controller: left stick steer, right stick look.
+4. Dirty hits: press E and X near an opponent. Expect `ELBOW!` or `TRIP!`, a
+   stumble or fall, flash, dust and thud. Check the HUD lines show cooldown and
+   HIT! / MISS. Check the controls bar prints E and X.
+5. Track: skate near the inside line. You should slow and get nudged back on
+   the last 2 ft. A block or power shove should still knock a skater out.
+   Confirm re-entry behind the exit point still works.
+
+Not viewed in Play mode: this pass was checked by headless slice checks only.
