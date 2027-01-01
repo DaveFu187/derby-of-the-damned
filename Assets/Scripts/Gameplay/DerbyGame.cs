@@ -648,7 +648,6 @@ namespace DerbyOfTheDamned
         // ---------- Pack, blocking, collisions ----------
         private void UpdatePack()
         {
-
             // The pack is the largest cluster of non-jammers. Pick the candidate
             // whose neighborhood (PackClusterRadius along the track) holds the most blockers.
             float bestCenter = PackCenterUnwrapped;
