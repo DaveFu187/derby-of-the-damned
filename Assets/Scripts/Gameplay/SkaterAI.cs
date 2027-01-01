@@ -113,7 +113,7 @@ namespace DerbyOfTheDamned
                 for (int slot = 1; slot <= 4; slot++)
                 {
                     Skater blocker = game.GetSkater(opposingTeam, slot);
-                    if (blocker == null) continue;
+                    if (blocker == null || !blocker.IsOnRink) continue;
                     float ds = blocker.UnwrappedS - skater.UnwrappedS;
                     if (ds < -0.9f || ds > 14f) continue;
 
@@ -142,7 +142,7 @@ namespace DerbyOfTheDamned
             for (int slot = 1; slot <= 4; slot++)
             {
                 Skater blocker = game.GetSkater(opposingTeam, slot);
-                if (blocker == null) continue;
+                if (blocker == null || !blocker.IsOnRink) continue;
                 float ds = blocker.UnwrappedS - skater.UnwrappedS;
                 if (ds > 0.45f && ds < 8.5f && Mathf.Abs(blocker.Lateral - skater.Lateral) < 2.1f)
                 {
@@ -167,6 +167,7 @@ namespace DerbyOfTheDamned
         {
             TeamId opposingTeam = Other(skater.Team);
             Skater opposingJammer = game.GetJammer(opposingTeam);
+            if (opposingJammer != null && !opposingJammer.IsOnRink) opposingJammer = null;
             SkaterInput input;
             int formation = Mathf.Clamp(skater.FormationSlot, 0, 3);
 
@@ -218,7 +219,7 @@ namespace DerbyOfTheDamned
         private static SkaterInput ThinkWall(DerbyGame game, DerbyTrack track, Skater skater, TeamPlayState play)
         {
             Skater opposingJammer = game.GetJammer(Other(skater.Team));
-            if (opposingJammer == null) return new SkaterInput();
+            if (opposingJammer == null || !opposingJammer.IsOnRink) return new SkaterInput();
 
             float center = Mathf.Clamp(
                 opposingJammer.Lateral,
@@ -240,7 +241,7 @@ namespace DerbyOfTheDamned
         private static SkaterInput ThinkWaterfall(DerbyGame game, DerbyTrack track, Skater skater)
         {
             Skater opposingJammer = game.GetJammer(Other(skater.Team));
-            if (opposingJammer == null) return new SkaterInput();
+            if (opposingJammer == null || !opposingJammer.IsOnRink) return new SkaterInput();
 
             // Face along the flow of play and drive backward. Because the blocker moves
             // backward, steering toward the jammer's lane needs the opposite lean.
@@ -265,7 +266,7 @@ namespace DerbyOfTheDamned
             for (int slot = 0; slot < 5; slot++)
             {
                 Skater opponent = game.GetSkater(opposingTeam, slot);
-                if (opponent == null) continue;
+                if (opponent == null || !opponent.IsOnRink) continue;
                 Vector3 delta = opponent.GroundPosition - skater.GroundPosition;
                 if (delta.sqrMagnitude <= range * range)
                 {

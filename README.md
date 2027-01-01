@@ -60,7 +60,11 @@ or **Both**. This slice uses `Input.GetKey`, not the new Input System package.
 | Move (camera-relative: up = screen top, right = screen right) | `W A S D` or arrow keys |
 | Juke dash (short speed burst) | `Left Shift` or `Right Shift` |
 | Block / tackle (pivot and blockers only, near the pack) | `Space` |
-| Switch controlled skater (cycles all five) | `Tab` |
+| Sprint pump (tap to fill the bar, full bar sprints) | `Space` (taps) |
+| Dirty elbow (stumble; foul only if the ref sees it) | `E` |
+| Dirty trip (drops the target about 1.5 s; foul only if seen) | `X` |
+| Sub the bench skater in for the controlled skater (1 s) | `B` |
+| Switch controlled skater (cycles the five rink skaters) | `Tab` |
 | Call / queue Wall | `1` (or keypad `1`) |
 | Call / queue Whip | `2` (or keypad `2`) |
 | Call / queue Waterfall | `3` (or keypad `3`) |
@@ -296,5 +300,56 @@ colors. Start positions and skater names are in `DerbyGame.cs`.
    gold flash and sound, and the speed should clearly rise for about 1 s.
 5. Art: each skater should show the right roster character and turn to the
    nearest of 8 directions as they skate; markers stay readable above them.
+
+Not viewed in Play mode: this pass was checked by headless slice checks only.
+
+## Pass 4 update (Blitz tone)
+
+- **Six skaters per team (bench and subs).** Each team now has 5 skaters on the
+  rink plus 1 on the bench (`TeamSkaterCount = 6`, `BenchSlot = 5`). Press **B** to
+  bring the bench skater in for the controlled skater after a 1 second changeover
+  (`DerbySub`, `SubChangeoverSeconds`). The rink slot keeps its role and markers;
+  the characters swap. The control panel shows the bench name and changeover
+  countdown. Cryptids AI subs a gassed or hurt skater. The bench reuses the
+  pivot sprite row (`DerbyArt.RowFor(..., 5)`); the ten wired rows are unchanged.
+- **Referee.** A striped referee (`Referee.cs`) skates in the officials lane
+  outside the boundary and follows the pack. A yellow vision cone on the ground
+  is 30 degrees wide and 30 ft long (`RefHalfAngleDegrees` 15, `RefVisionRange`
+  30). The referee panel shows who he is watching (`DerbyRef.IsInCone`).
+- **Dirty moves and fouls.** **E** = elbow (stumble + slow), **X** = trip
+  (knockdown about 1.5 s). Both are fast and strong with separate cooldowns.
+  The ref calls a foul only if the target is in his cone at the moment of the hit:
+  whistle, foul banner, and the fouler sits in the penalty box for 15 seconds of
+  the jam (`DerbyPenaltyBox`). If the ref does not see it, nothing happens. Normal
+  blocks never cause fouls. HUD shows foul counts and box timers.
+- **Wall slam.** The oval boundary is a solid wall. A skater pushed or sliding
+  hard into it stops, takes an inward knockback and a stun of 0.5 to 1.0 s that
+  scales with impact speed (`DerbyWall`), with a thud, screen shake and a dust
+  puff. The wall always clamps lateral position, so no skater can pass through
+  or drift outside it.
+- **Blitz pace.** Top speeds are up (jammer 19.2, blocker 13.0 ft/s), impulse cap
+  is higher, and high-speed or boosted (whip, sprint, dash) blocks launch the
+  victim harder (`DerbyImpact`).
+- `DerbySliceChecks` now runs 949 checks (added 6-skater roster and sub swap, ref
+  cone math, foul-only-when-seen and penalty box timer, wall clamp and stun
+  scaling, Blitz pace and launch). Batch run: 949 passed, 0 failed.
+
+### Pass 4: what to check in Play mode
+
+1. Sub: press B during a jam. The control panel shows `CHANGING 0.7s`, then the
+   bench name swaps in and the banner names the sub. Try subbing for a blocker
+   and for the jammer.
+2. Ref: the striped referee should circle in the outside lane with a yellow cone
+   on the ground. The referee panel shows `WATCHING: <name>` when a skater is in
+   the cone, and `WATCHING: NOBODY` otherwise.
+3. Dirty moves: press E and X near an opponent. With the target out of the cone,
+   the hit lands and play goes on. With the target in the cone, you should hear
+   the whistle, see `FOUL!`, and the fouler disappears into the box for 15 s with
+   a countdown in the HUD.
+4. Wall slam: push or hit a skater hard into the outer or inner wall. It should
+   stop at the wall, bounce inward, stun, thud, and shake the camera with a dust
+   puff. Check that nobody ever goes past the line.
+5. Pace and launch: the game should feel a little faster, and sprint/whip blocks
+   should send skaters flying further.
 
 Not viewed in Play mode: this pass was checked by headless slice checks only.

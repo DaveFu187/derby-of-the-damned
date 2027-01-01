@@ -32,6 +32,14 @@ namespace DerbyOfTheDamned
         private float _flashDuration;
         private float _dashCooldown;
         private float _blockCooldown;
+        private float _wallStunTimer;
+        private float _wallHitCooldown;
+        private float _knockdownTimer;
+        private float _stumbleTimer;
+        private float _gassedTimer;
+        private float _elbowCooldown;
+        private float _tripCooldown;
+        private bool _onRink = true;
         private float _unwrappedS;
         private float _trackS;
         private float _lateral;
@@ -46,6 +54,7 @@ namespace DerbyOfTheDamned
         public string Species { get; private set; }
         public int TeamSlot { get; private set; }
         public int FormationSlot { get; private set; } // 0..3 for pivot and blockers
+        public int ArtRow { get { return _artRow; } }
         public float Speed { get; private set; }
         public Vector3 ImpulseVelocity;
 
@@ -66,6 +75,16 @@ namespace DerbyOfTheDamned
         }
         public bool IsBoosted { get { return _speedBoostTimer > 0f; } }
         public bool IsLaneBurstActive { get { return _laneBurstTimer > 0f; } }
+        public bool IsOnRink { get { return _onRink; } }
+        public bool IsStunned { get { return _wallStunTimer > 0f; } }
+        public bool IsKnockedDown { get { return _knockdownTimer > 0f; } }
+        public bool IsStumbled { get { return _stumbleTimer > 0f; } }
+        public bool IsIncapacitated { get { return _wallStunTimer > 0f || _knockdownTimer > 0f; } }
+        public bool IsGassed { get { return _gassedTimer > 0f; } }
+        public float WallStunLeft { get { return _wallStunTimer; } }
+        public float KnockdownLeft { get { return _knockdownTimer; } }
+        public float ElbowCooldown { get { return _elbowCooldown; } }
+        public float TripCooldown { get { return _tripCooldown; } }
 
         public Vector3 Forward
         {
@@ -281,6 +300,51 @@ namespace DerbyOfTheDamned
             if (_selectionArrow != null) _selectionArrow.SetActive(selected);
         }
 
+        /// <summary>Shows or hides a skater on the rink (bench and penalty box hide the skater).</summary>
+        public void SetOnRink(bool onRink)
+        {
+            _onRink = onRink;
+            if (gameObject.activeSelf != onRink) gameObject.SetActive(onRink);
+            if (!onRink)
+            {
+                Speed = 0f;
+                ImpulseVelocity = Vector3.zero;
+                _laneBurstTimer = 0f;
+                _wallStunTimer = 0f;
+                _knockdownTimer = 0f;
+                _stumbleTimer = 0f;
+                if (_trail != null)
+                {
+                    _trail.Clear();
+                    _trail.emitting = false;
+                }
+            }
+        }
+
+        /// <summary>Swap the character shown on this rink slot (bench substitution).</summary>
+        public void SetCharacter(string displayName, string species, int artRow)
+        {
+            DisplayName = displayName;
+            Species = species;
+            _artRow = artRow;
+            _spriteDirection = -1;
+            RefreshSpriteFrame(true);
+        }
+
+        public void ResetAfterSub()
+        {
+            ImpulseVelocity = Vector3.zero;
+            Speed *= 0.4f;
+            _wallStunTimer = 0f;
+            _knockdownTimer = 0f;
+            _stumbleTimer = 0f;
+            _laneBurstTimer = 0f;
+            _wallHitCooldown = 0f;
+            _elbowCooldown = 0f;
+            _tripCooldown = 0f;
+            _gassedTimer = 0f;
+        }
+
         public void ResetToStart(float startUnwrappedS, float startLateral)
         {
             _speedBoostTimer = 0f;
@@ -297,6 +361,13 @@ namespace DerbyOfTheDamned
             }
             _dashCooldown = 0f;
             _blockCooldown = 0f;
+            _wallStunTimer = 0f;
+            _wallHitCooldown = 0f;
+            _knockdownTimer = 0f;
+            _stumbleTimer = 0f;
+            _gassedTimer = 0f;
+            _elbowCooldown = 0f;
+            _tripCooldown = 0f;
             Speed = 0f;
             ImpulseVelocity = Vector3.zero;
 
@@ -318,6 +389,10 @@ namespace DerbyOfTheDamned
             _dashCooldown = Mathf.Max(0f, _dashCooldown - dt);
             _blockCooldown = Mathf.Max(0f, _blockCooldown - dt);
             _flashTimer = Mathf.Max(0f, _flashTimer - dt);
+            _wallHitCooldown = Mathf.Max(0f, _wallHitCooldown - dt);
+            _elbowCooldown = Mathf.Max(0f, _elbowCooldown - dt);
+            _tripCooldown = Mathf.Max(0f, _tripCooldown - dt);
+            if (_gassedTimer > 0f) _gassedTimer = Mathf.Max(0f, _gassedTimer - dt);
 
             if (frozen)
             {
@@ -328,12 +403,42 @@ namespace DerbyOfTheDamned
                 return;
             }
 
+            // Trip: down on the floor. No movement at all for the knockdown time.
+            if (_knockdownTimer > 0f)
+            {
+                _knockdownTimer = Mathf.Max(0f, _knockdownTimer - dt);
+                Speed = 0f;
+                ImpulseVelocity = Vector3.zero;
+                _laneBurstTimer = 0f;
+                if (_trail != null) _trail.emitting = false;
+                return;
+            }
+
+            // Wall stun: no control, slides on the knockback, then stops.
+            if (_wallStunTimer > 0f)
+            {
+                _wallStunTimer = Mathf.Max(0f, _wallStunTimer - dt);
+                Speed = Mathf.MoveTowards(Speed, 0f, DerbyConstants.BrakeDeceleration * dt);
+                _laneBurstTimer = 0f;
+                Vector3 stunnedVelocity = Forward * Speed + ImpulseVelocity;
+                MoveToRawPosition(transform.position + stunnedVelocity * dt);
+                ImpulseVelocity *= Mathf.Exp(-DerbyConstants.ImpulseDecay * dt);
+                if (ImpulseVelocity.sqrMagnitude < 0.0004f) ImpulseVelocity = Vector3.zero;
+                transform.rotation = Quaternion.Euler(0f, _headingDeg, 0f);
+                if (_trail != null) _trail.emitting = false;
+                return;
+            }
+
             if (_laneBurstTimer > 0f) _laneBurstTimer = Mathf.Max(0f, _laneBurstTimer - dt);
+
+            if (_stumbleTimer > 0f) _stumbleTimer = Mathf.Max(0f, _stumbleTimer - dt);
+            bool stumbled = _stumbleTimer > 0f;
 
             float boostMultiplier = _speedBoostTimer > 0f ? _speedBoostMultiplier : 1f;
             if (_speedBoostTimer > 0f) _speedBoostTimer = Mathf.Max(0f, _speedBoostTimer - dt);
 
             float maxSpeed = BaseMaxSpeed * boostMultiplier;
+            if (stumbled) maxSpeed *= DerbyConstants.ElbowSlowFactor;
 
             if (input.DirectMove)
             {
@@ -344,7 +449,7 @@ namespace DerbyOfTheDamned
                 TickSteer(dt, input, maxSpeed, boostMultiplier);
             }
 
-            if (input.BlockPressed) _game.TryBlock(this);
+            if (input.BlockPressed && !stumbled) _game.TryBlock(this);
 
             Vector3 velocity = Forward * Speed + ImpulseVelocity;
             MoveToRawPosition(transform.position + velocity * dt);
@@ -357,6 +462,32 @@ namespace DerbyOfTheDamned
             {
                 _trail.emitting = _laneBurstTimer > 0f || (_speedBoostTimer > 0f && _speedBoostMultiplier >= 1.35f);
             }
+        }
+
+        /// <summary>Elbow hit: stumble and slow down for a moment.</summary>
+        public void ApplyDirtyStumble(Vector3 impulse)
+        {
+            AddImpulse(impulse);
+            Speed *= DerbyConstants.ElbowSlowFactor;
+            _stumbleTimer = Mathf.Max(_stumbleTimer, DerbyConstants.ElbowStumbleSeconds);
+            _gassedTimer = Mathf.Max(_gassedTimer, DerbyConstants.GassedSeconds);
+            _laneBurstTimer = 0f;
+        }
+
+        /// <summary>Trip: down on the floor for about 1.5 seconds.</summary>
+        public void ApplyKnockdown(Vector3 impulse)
+        {
+            AddImpulse(impulse);
+            Speed = 0f;
+            _knockdownTimer = Mathf.Max(_knockdownTimer, DerbyConstants.TripKnockdownSeconds);
+            _gassedTimer = Mathf.Max(_gassedTimer, DerbyConstants.GassedSeconds);
+            _laneBurstTimer = 0f;
+        }
+
+        public void StartDirtyCooldown(DirtyMove move)
+        {
+            if (move == DirtyMove.Elbow) _elbowCooldown = DerbyConstants.ElbowCooldown;
+            else if (move == DirtyMove.Trip) _tripCooldown = DerbyConstants.TripCooldown;
         }
 
         /// <summary>Player control: face and move along the camera-relative world direction.</summary>
@@ -616,8 +747,9 @@ namespace DerbyOfTheDamned
             float projectedLateral;
             _track.Project(rawPosition, out wrappedS, out projectedLateral);
 
-            float limit = DerbyConstants.TrackHalfWidth - DerbyConstants.TrackEdgeMargin;
-            float clampedLateral = Mathf.Clamp(projectedLateral, -limit, limit);
+            float limit = DerbyWall.Limit;
+            bool outside = projectedLateral > limit + 0.0005f || projectedLateral < -limit - 0.0005f;
+            float clampedLateral = DerbyWall.ClampLateral(projectedLateral);
             float ds = DerbyTrack.WrapDelta(wrappedS - _trackS, _track.Length);
 
             _unwrappedS += ds;
@@ -626,6 +758,40 @@ namespace DerbyOfTheDamned
 
             Vector3 clamped = _track.PositionAt(_trackS, _lateral);
             transform.position = new Vector3(clamped.x, DerbyConstants.GroundY, clamped.z);
+
+            // Solid oval wall: a skater pushed hard into the wall stops, takes a knockback
+            // and a stun that grows with the impact speed. The wall always clamps movement,
+            // so no skater can pass through it or drift outside.
+            if (outside && _wallHitCooldown <= 0f && _wallStunTimer <= 0f && _knockdownTimer <= 0f)
+            {
+                float side = projectedLateral > 0f ? 1f : -1f;
+                Vector3 point = _track.PositionAt(_trackS, side * (DerbyConstants.TrackHalfWidth + 1f));
+                Vector3 center = _track.PositionAt(_trackS, 0f);
+                Vector3 outward = point - center;
+                outward.y = 0f;
+                if (outward.sqrMagnitude > 0.0001f)
+                {
+                    outward.Normalize();
+                    float impactSpeed = Mathf.Max(0f, Vector3.Dot(Velocity, outward));
+                    float stun = DerbyWall.WallStun(impactSpeed);
+                    if (stun > 0f)
+                    {
+                        TriggerWallSlam(outward, impactSpeed, stun);
+                    }
+                }
+            }
+        }
+
+        private void TriggerWallSlam(Vector3 outward, float impactSpeed, float stun)
+        {
+            _wallHitCooldown = DerbyConstants.WallHitCooldown;
+            _wallStunTimer = Mathf.Max(_wallStunTimer, stun);
+            _gassedTimer = Mathf.Max(_gassedTimer, DerbyConstants.GassedSeconds);
+            _laneBurstTimer = 0f;
+            Speed = 0f;
+            ImpulseVelocity = -outward * DerbyWall.WallKnockback(impactSpeed);
+            if (_trail != null) _trail.emitting = false;
+            if (_game != null) _game.NotifyWallSlam(this, impactSpeed, transform.position, outward);
         }
 
         public void AddImpulse(Vector3 impulse)

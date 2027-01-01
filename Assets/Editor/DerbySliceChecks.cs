@@ -62,6 +62,11 @@ namespace DerbyOfTheDamned.EditorTools
             CheckWhipBoost();
             CheckSprintStamina();
             CheckRosterArt();
+            CheckRostersAndSubs();
+            CheckRefereeCone();
+            CheckDirtyMovesAndFouls();
+            CheckWallCollision();
+            CheckBlitzPaceAndLaunch();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -660,6 +665,197 @@ namespace DerbyOfTheDamned.EditorTools
             Check(DerbyArt.DirectionIndex((right - up).normalized, rotation) == 1, "Facing down-right picks south-east (1)");
             Check(DerbyArt.DirectionIndex((-right + up).normalized, rotation) == 5, "Facing up-left picks north-west (5)");
             Check(DerbyArt.DirectionIndex((-right - up).normalized, rotation) == 7, "Facing down-left picks south-west (7)");
+        }
+
+        // ---------- 12. Six-skater rosters and the sub swap ----------
+        private static void CheckRostersAndSubs()
+        {
+            Check(DerbyConstants.TeamSkaterCount == 6, "Each team has 6 skaters");
+            Check(DerbyConstants.RinkSkaterCount == 5, "Each team has 5 skaters on the rink");
+            Check(DerbyConstants.BenchSlot == 5, "Slot 5 is the bench skater");
+            Check(DerbyConstants.SubChangeoverSeconds >= 0.8f && DerbyConstants.SubChangeoverSeconds <= 1.2f,
+                "Sub changeover is about 1 second (" + DerbyConstants.SubChangeoverSeconds + " s)");
+
+            // Bench art reuses the pivot sprite; slots 0..4 keep their wired rows.
+            Check(DerbyArt.RowFor(TeamId.Cryptids, DerbyConstants.BenchSlot) == 1, "Cryptids bench reuses the pivot sprite row (1)");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, DerbyConstants.BenchSlot) == 7, "Ghastly bench reuses the pivot sprite row (7)");
+            Check(DerbyArt.BenchRowFor(TeamId.Cryptids) == 1, "BenchRowFor Cryptids is the pivot row");
+            Check(DerbyArt.BenchRowFor(TeamId.Ghastly) == 7, "BenchRowFor Ghastly is the pivot row");
+            Check(DerbyArt.RowFor(TeamId.Cryptids, 0) == 0 && DerbyArt.RowFor(TeamId.Cryptids, 4) == 4,
+                "Wired Cryptids rows 0..4 are unchanged");
+            Check(DerbyArt.RowFor(TeamId.Ghastly, 0) == 5 && DerbyArt.RowFor(TeamId.Ghastly, 4) == 9,
+                "Wired Ghastly rows 0..4 are unchanged");
+
+            DerbySub sub = new DerbySub();
+            Check(!sub.InProgress && sub.ChangeoverLeft == 0f, "Sub starts idle");
+            Check(sub.Request(0, DerbyConstants.BenchSlot), "Sub request for the jammer is accepted");
+            Check(sub.InProgress, "Sub request starts the changeover");
+            CheckNear(sub.ChangeoverLeft, DerbyConstants.SubChangeoverSeconds, 0.001f, "Changeover timer is the full 1 second");
+            Check(sub.OutSlot == 0 && sub.InSlot == DerbyConstants.BenchSlot, "Sub remembers the rink slot and bench slot");
+            Check(!sub.Request(2, DerbyConstants.BenchSlot), "A second sub request during changeover is rejected");
+            Check(!sub.Tick(0.5f), "Changeover is not done after half a second");
+            Check(sub.InProgress, "Changeover still runs at half a second");
+            Check(sub.Tick(0.5f), "Changeover completes at one second");
+            Check(!sub.InProgress, "Sub is idle after the changeover");
+            Check(sub.OutSlot == 0, "Out slot stays readable for the swap");
+            Check(sub.Request(4, DerbyConstants.BenchSlot), "Sub request works for a blocker slot");
+            sub.Reset();
+            Check(!sub.InProgress && sub.OutSlot == -1, "Sub reset clears the changeover");
+
+            Check(!sub.Request(DerbyConstants.BenchSlot, DerbyConstants.BenchSlot), "Cannot sub the bench skater for itself");
+            Check(!sub.Request(-1, DerbyConstants.BenchSlot), "Invalid out slot is rejected");
+            Check(!sub.Request(2, 3), "Only the bench slot can come in");
+        }
+
+        // ---------- 13. Referee vision cone ----------
+        private static void CheckRefereeCone()
+        {
+            float half = DerbyConstants.RefHalfAngleDegrees;
+            float range = DerbyConstants.RefVisionRange;
+            Check(half * 2f >= 25f && half * 2f <= 35f, "Ref cone is 25 to 35 degrees wide (" + (half * 2f) + " deg)");
+            Check(range >= 25f && range <= 35f, "Ref cone reaches 25 to 35 ft ahead (" + range + " ft)");
+
+            Vector3 refPos = Vector3.zero;
+            Vector3 forward = Vector3.forward;
+            Check(DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, 20f), half, range), "Target 20 ft dead ahead is in the cone");
+            Vector3 insideEdge = Quaternion.Euler(0f, 10f, 0f) * Vector3.forward * 20f;
+            Check(DerbyRef.IsInCone(refPos, forward, insideEdge, half, range), "Target 10 deg off centre is in the cone");
+            Vector3 outsideEdge = Quaternion.Euler(0f, 20f, 0f) * Vector3.forward * 20f;
+            Check(!DerbyRef.IsInCone(refPos, forward, outsideEdge, half, range), "Target 20 deg off centre is outside the cone");
+            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, -10f), half, range), "Target behind the ref is outside the cone");
+            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, 40f), half, range), "Target 40 ft ahead is out of range");
+            Check(!DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, -30f), half, range), "Target 30 ft behind is both behind and out of range");
+            Check(DerbyRef.IsInCone(refPos, forward, new Vector3(0f, 0f, 29f), half, range), "Target 29 ft ahead is still in range");
+
+            // The ref skates in the officials lane outside the boundary.
+            Check(DerbyConstants.RefLateral > DerbyConstants.TrackHalfWidth, "Ref lateral is outside the rink boundary");
+            Check(DerbyConstants.RefLateral < DerbyConstants.TrackHalfWidth + DerbyConstants.OfficialsLane,
+                "Ref lateral is inside the 10 ft officials lane");
+            DerbyTrack track = new DerbyTrack();
+            for (int i = 0; i < 32; i++)
+            {
+                float s = track.Length * i / 32f;
+                Vector3 p = track.PositionAt(s, DerbyConstants.RefLateral);
+                float projectedS;
+                float projectedLateral;
+                track.Project(p, out projectedS, out projectedLateral);
+                CheckNear(projectedLateral, DerbyConstants.RefLateral, 0.05f, "Ref lane round-trips lateral at sample " + i);
+                Check(projectedLateral > DerbyConstants.TrackHalfWidth, "Ref stays outside the boundary all around the oval at sample " + i);
+                Check(projectedLateral < DerbyConstants.TrackHalfWidth + DerbyConstants.OfficialsLane,
+                    "Ref stays inside the officials lane all around the oval at sample " + i);
+            }
+            Check(DerbyConstants.RefSpeed > 0f, "Ref skates to follow the pack");
+        }
+
+        // ---------- 14. Dirty moves, fouls and penalty box ----------
+        private static void CheckDirtyMovesAndFouls()
+        {
+            Check(DerbyConstants.ElbowImpulse > DerbyConstants.BlockImpulseOther, "Elbow is stronger than a normal block");
+            Check(DerbyConstants.TripKnockdownSeconds >= 1.3f && DerbyConstants.TripKnockdownSeconds <= 1.7f,
+                "Trip drops the target for about 1.5 seconds (" + DerbyConstants.TripKnockdownSeconds + " s)");
+            Check(DerbyConstants.ElbowStumbleSeconds > 0.4f && DerbyConstants.ElbowStumbleSeconds < 1.5f, "Elbow stumbles the target briefly");
+            Check(DerbyConstants.ElbowCooldown > 0f && DerbyConstants.TripCooldown > 0f, "Dirty moves have separate cooldowns");
+            Check(DerbyConstants.PenaltySeconds == 15f, "Penalty box is 15 seconds of the jam");
+
+            // Foul called only when the target is in the ref's cone at the hit.
+            Vector3 refPos = Vector3.zero;
+            Vector3 refForward = Vector3.forward;
+            Check(DerbyFouls.RefSees(new Vector3(0f, 0f, 15f), refPos, refForward), "Foul is called when the target is in the cone");
+            Check(!DerbyFouls.RefSees(new Vector3(0f, 0f, -15f), refPos, refForward), "No foul when the ref faces away");
+            Check(!DerbyFouls.RefSees(new Vector3(0f, 0f, 32f), refPos, refForward), "No foul when the target is out of the ref's range");
+            Check(!DerbyFouls.RefSees(new Vector3(15f, 0f, 2f), refPos, refForward), "No foul when the target is off to the side");
+
+            DerbyPenaltyBox box = new DerbyPenaltyBox();
+            Check(box.Fouls(TeamId.Ghastly) == 0 && box.Fouls(TeamId.Cryptids) == 0, "Foul counts start at zero");
+            Check(!box.IsInBox(TeamId.Ghastly, 2), "Nobody starts in the box");
+            box.Send(TeamId.Ghastly, 2);
+            Check(box.IsInBox(TeamId.Ghastly, 2), "A foul sends the fouler to the box");
+            Check(box.Fouls(TeamId.Ghastly) == 1, "A foul adds one to the team foul count");
+            Check(box.Fouls(TeamId.Cryptids) == 0, "The other team's foul count is unchanged");
+            CheckNear(box.PenaltyLeft(TeamId.Ghastly, 2), 15f, 0.001f, "Penalty timer starts at 15 seconds");
+            Check(!box.IsInBox(TeamId.Ghastly, 1), "Only the fouler sits in the box");
+            Check(!box.TickOne(TeamId.Ghastly, 2, 5f), "Penalty is still running after 5 seconds");
+            Check(!box.TickOne(TeamId.Ghastly, 2, 9f), "Penalty is still running after 14 seconds");
+            CheckNear(box.PenaltyLeft(TeamId.Ghastly, 2), 1f, 0.001f, "Penalty has 1 second left after 14 seconds");
+            Check(box.TickOne(TeamId.Ghastly, 2, 1.1f), "Penalty ends after 15 seconds");
+            Check(!box.IsInBox(TeamId.Ghastly, 2), "Fouler leaves the box when the penalty ends");
+            Check(!box.TickOne(TeamId.Ghastly, 2, 1f), "Empty penalty does not tick again");
+            box.Send(TeamId.Cryptids, 0);
+            Check(box.Fouls(TeamId.Cryptids) == 1 && box.IsInBox(TeamId.Cryptids, 0), "Cryptids fouls are tracked too");
+            box.Reset();
+            Check(box.Fouls(TeamId.Ghastly) == 0 && box.Fouls(TeamId.Cryptids) == 0 && !box.IsInBox(TeamId.Cryptids, 0),
+                "Penalty box reset clears timers and foul counts");
+        }
+
+        // ---------- 15. Wall collision ----------
+        private static void CheckWallCollision()
+        {
+            DerbyTrack track = new DerbyTrack();
+            float limit = DerbyWall.Limit;
+            Check(limit <= DerbyConstants.TrackHalfWidth, "Wall limit is inside the boundary line");
+
+            // Push a skater hard past both edges at every point of the oval: the clamp
+            // must always keep the skater inside the wall.
+            bool anyOutside = false;
+            for (int i = 0; i < 64; i++)
+            {
+                float s = track.Length * i / 64f;
+                for (float push = -30f; push <= 30f; push += 1.5f)
+                {
+                    float clamped = DerbyWall.ClampLateral(push);
+                    if (Mathf.Abs(clamped) > limit + 0.001f) anyOutside = true;
+                    Vector3 p = track.PositionAt(s, clamped);
+                    float wrappedS;
+                    float projectedLateral;
+                    track.Project(p, out wrappedS, out projectedLateral);
+                    if (Mathf.Abs(projectedLateral) > DerbyConstants.TrackHalfWidth + 0.01f) anyOutside = true;
+                }
+            }
+            Check(!anyOutside, "No skater can pass through or drift outside the wall");
+            CheckNear(DerbyWall.ClampLateral(50f), limit, 0.001f, "Clamp at the outside wall is the limit");
+            CheckNear(DerbyWall.ClampLateral(-50f), -limit, 0.001f, "Clamp at the inside wall is the negative limit");
+            CheckNear(DerbyWall.ClampLateral(2f), 2f, 0.001f, "Clamp does nothing inside the lane");
+
+            // Stun scales with impact speed.
+            Check(DerbyWall.WallStun(0f) == 0f, "A slow touch gives no wall stun");
+            Check(DerbyWall.WallStun(DerbyConstants.WallImpactMinSpeed) == 0f, "Impact at the minimum speed gives no stun");
+            float soft = DerbyWall.WallStun(DerbyConstants.WallImpactMinSpeed + 0.5f);
+            float mid = DerbyWall.WallStun(13f);
+            float hard = DerbyWall.WallStun(DerbyConstants.WallImpactMaxSpeed);
+            Check(soft >= DerbyConstants.WallStunMin - 0.001f && soft < mid && mid < hard, "Wall stun scales with impact speed");
+            CheckNear(hard, DerbyConstants.WallStunMax, 0.001f, "Hard impact gives the maximum stun");
+            Check(hard >= 0.5f && hard <= 1.0f, "Hard wall hit stuns for 0.5 to 1 second (" + hard + " s)");
+            Check(DerbyWall.WallStun(60f) <= DerbyConstants.WallStunMax + 0.001f, "Wall stun is capped at the max");
+
+            float knockSoft = DerbyWall.WallKnockback(DerbyConstants.WallImpactMinSpeed + 0.5f);
+            float knockHard = DerbyWall.WallKnockback(DerbyConstants.WallImpactMaxSpeed);
+            Check(knockSoft > 0f && knockSoft < knockHard, "Wall knockback scales with impact speed");
+            float shakeSoft = DerbyWall.ShakeAmount(DerbyConstants.WallImpactMinSpeed + 0.5f);
+            float shakeHard = DerbyWall.ShakeAmount(DerbyConstants.WallImpactMaxSpeed);
+            Check(shakeSoft > 0f && shakeSoft < shakeHard, "Screen shake scales with impact speed");
+            Check(DerbyWall.WallStun(0f) == 0f && DerbyWall.ShakeAmount(0f) == 0f, "A gentle wall contact has no effect");
+        }
+
+        // ---------- 16. Blitz pace and hit launch ----------
+        private static void CheckBlitzPaceAndLaunch()
+        {
+            Check(DerbyConstants.MaxSpeedJammer > 17.8f && DerbyConstants.MaxSpeedJammer <= 24f,
+                "Jammer top speed is faster than Pass 3 (" + DerbyConstants.MaxSpeedJammer + ")");
+            Check(DerbyConstants.MaxSpeedBlocker > 12.1f && DerbyConstants.MaxSpeedBlocker <= 18f,
+                "Blocker top speed is faster than Pass 3 (" + DerbyConstants.MaxSpeedBlocker + ")");
+            Check(DerbyConstants.MaxSpeedJammer > DerbyConstants.MaxSpeedBlocker, "Jammers are still the fastest skaters");
+
+            float slowHit = DerbyImpact.LaunchImpulse(DerbyConstants.BlockImpulseJammer, 3f, false, true);
+            float fastHit = DerbyImpact.LaunchImpulse(DerbyConstants.BlockImpulseJammer, 12f, false, true);
+            float boostedHit = DerbyImpact.LaunchImpulse(DerbyConstants.BlockImpulseJammer, 12f, true, true);
+            float normalOther = DerbyImpact.LaunchImpulse(DerbyConstants.BlockImpulseOther, 12f, false, false);
+            Check(fastHit > slowHit, "A faster block hit launches the victim further");
+            Check(boostedHit > fastHit, "A whip or sprint hit launches harder than a normal hit");
+            Check(boostedHit > DerbyConstants.BlockImpulseJammer * 1.5f, "A big boosted hit on a jammer is a real launch");
+            Check(boostedHit <= DerbyConstants.MaxImpulseSpeed, "Hit launch stays under the impulse speed cap");
+            Check(DerbyImpact.BlockStrength(13f, false) > 1.15f, "A full-speed block is stronger than Pass 3");
+            Check(normalOther > 0f, "Normal blocks still land");
+            Check(DerbyImpact.BlockStrength(0f, false) > 0f, "A standing block still lands");
         }
     }
 }

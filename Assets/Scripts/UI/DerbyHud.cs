@@ -67,7 +67,7 @@ namespace DerbyOfTheDamned
             "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - protect the jammer and hold the pack.\n\nYou control the purple Ghastly Monsters. Press Tab to switch skater.",
             "The first time your jammer passes the whole pack, it scores nothing.\n\nAfter that, each opposing blocker you pass scores 1 point.\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
             "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
-            "W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.\n\nTap Space - pump the sprint bar. A full bar gives a short sprint.\n\nSpace - block (pivot and blockers, in the pack).\n1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   Q - call off (Lead only).\nEnter / R - restart after the jam.",
+"W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.\n\nTap Space - pump the sprint bar. A full bar gives a short sprint.\n\nSpace - block (pivot and blockers, in the pack).\nE - elbow.   X - trip. Dirty moves. The ref calls a foul only if he sees it.\nB - sub the bench skater in (1 second changeover).\n1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   Q - call off (Lead only).\nEnter / R - restart after the jam.",
             "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward for a 1 second burst.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
         };
 
@@ -176,6 +176,7 @@ namespace DerbyOfTheDamned
 
             DrawScoreboard(w);
             DrawPlayPanel(w);
+            DrawRefPanel(w);
             DrawControlPanel(w);
             DrawControlsBar(w, h);
 
@@ -205,7 +206,7 @@ namespace DerbyOfTheDamned
         private void DrawTutorialButton(float w, float h)
         {
             float x = w - 24f - 190f;
-            float y = 24f + 184f + 10f;
+            float y = 24f + 232f + 10f;
             Rect rect = new Rect(x, y, 190f, 34f);
             if (DrawButton(rect, "TUTORIAL  (T)", new Color(0.08f, 0.09f, 0.13f, 0.92f)))
             {
@@ -391,7 +392,8 @@ namespace DerbyOfTheDamned
                 DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK (PACK)  /  TAP TO PUMP SPRINT", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT  JUKE DASH     Q  CALL OFF", _tutorialSmall, TextMain);
                 DrawLabel(new Rect(area.x + 16f, rowY + 74f, area.width - 32f, 26f), "1 / 2 / 3  PLAYS", _tutorialSmall, ReadyColor);
-                DrawLabel(new Rect(area.x + 16f, rowY + 112f, area.width - 32f, 26f), "ENTER / R  RESTART AFTER THE JAM", _tutorialSmall, TextDim);
+                DrawLabel(new Rect(area.x + 16f, rowY + 110f, area.width - 32f, 26f), "E  ELBOW     X  TRIP     B  SUB", _tutorialSmall, new Color(1f, 0.55f, 0.45f, 1f));
+                DrawLabel(new Rect(area.x + 16f, rowY + 146f, area.width - 32f, 26f), "ENTER / R  RESTART AFTER THE JAM", _tutorialSmall, TextDim);
             }
             else
             {
@@ -566,10 +568,53 @@ namespace DerbyOfTheDamned
             DrawLabel(new Rect(x + 16f, y + 102f, panelWidth - 32f, 28f), opponentText, _label, opponentColor);
         }
 
+        private void DrawRefPanel(float w)
+        {
+            const float panelWidth = 310f;
+            const float panelHeight = 132f;
+            float x = 24f;
+            float y = 24f + 142f + 12f;
+            DrawPanel(new Rect(x, y, panelWidth, panelHeight), PanelColor);
+
+            DrawLabel(new Rect(x + 16f, y + 10f, panelWidth - 32f, 20f), "REFEREE  -  30 DEG CONE", _panelTitle, TextDim);
+            string watching = _game.RefWatchingSomeone ? "WATCHING: " + _game.RefWatchingName.ToUpper() : "WATCHING: NOBODY";
+            Color watchColor = _game.RefWatchingSomeone ? ReadyColor : TextDim;
+            DrawLabel(new Rect(x + 16f, y + 30f, panelWidth - 32f, 26f), watching, _label, watchColor);
+
+            string fouls = "FOULS   GHASTLY " + _game.FoulsGhastly + "   CRYPTIDS " + _game.FoulsCryptids;
+            DrawLabel(new Rect(x + 16f, y + 58f, panelWidth - 32f, 20f), fouls, _small, new Color(1f, 0.62f, 0.52f, 1f));
+
+            // Penalty box timers for both teams.
+            float lineY = y + 82f;
+            int shown = 0;
+            for (int t = 0; t < 2 && shown < 2; t++)
+            {
+                TeamId team = (TeamId)t;
+                for (int slot = 0; slot < DerbyConstants.RinkSkaterCount && shown < 2; slot++)
+                {
+                    float left = _game.PenaltyLeftFor(team, slot);
+                    if (left <= 0f) continue;
+                    Skater skater = _game.GetSkater(team, slot);
+                    string name = skater != null ? skater.DisplayName.ToUpper() : "?";
+                    DrawLabel(
+                        new Rect(x + 16f, lineY, panelWidth - 32f, 20f),
+                        "BOX  " + name + "  " + PlaySeconds(left),
+                        _small,
+                        DerbyConstants.TeamColor(team));
+                    lineY += 22f;
+                    shown++;
+                }
+            }
+            if (shown == 0)
+            {
+                DrawLabel(new Rect(x + 16f, lineY, panelWidth - 32f, 20f), "BOX  EMPTY", _small, TextDim);
+            }
+        }
+
         private void DrawControlPanel(float w)
         {
             const float panelWidth = 310f;
-            const float panelHeight = 184f;
+            const float panelHeight = 232f;
             float x = w - panelWidth - 24f;
             float y = 24f;
             DrawPanel(new Rect(x, y, panelWidth, panelHeight), PanelColor);
@@ -636,24 +681,38 @@ namespace DerbyOfTheDamned
             {
                 DrawLabel(new Rect(bar.x, bar.y - 24f, bar.width, 18f), "READY", _tutorialSmall, ReadyColor);
             }
+
+            // Bench label: who is on the bench, and the sub changeover countdown.
+            float benchY = y + 180f;
+            DrawLabel(new Rect(x + 16f, benchY, panelWidth - 32f, 18f), "BENCH  -  B TO SUB", _panelTitle, TextDim);
+            string benchText = _game.PlayerSubInProgress
+                ? "CHANGING  " + PlaySeconds(_game.PlayerSubChangeoverLeft)
+                : _game.BenchName.ToUpper();
+            Color benchColor = _game.PlayerSubInProgress ? ReadyColor : TextMain;
+            DrawLabel(new Rect(x + 16f, benchY + 20f, panelWidth - 32f, 26f), benchText, _label, benchColor);
         }
 
         private void DrawControlsBar(float w, float h)
         {
-            const float height = 74f;
+            const float height = 102f;
             float width = Mathf.Min(1520f, w - 32f);
             float x = (w - width) * 0.5f;
             float y = h - height - 14f;
             DrawPanel(new Rect(x, y, width, height), PanelColor);
 
             DrawLabel(
-                new Rect(x + 8f, y + 8f, width - 16f, 26f),
-                "MOVE  W A S D / Arrows     BRAKE  S / Down     JUKE DASH  Left Shift     BLOCK  Space     SPRINT  tap Space to pump     SWITCH  Tab",
+                new Rect(x + 8f, y + 6f, width - 16f, 26f),
+                "MOVE  W A S D / Arrows     BRAKE  S / Down     JUKE DASH  Left Shift     BLOCK  Space     SPRINT  tap Space to pump     SWITCH  Tab     SUB  B",
                 _controls,
                 TextMain);
             DrawLabel(
-                new Rect(x + 8f, y + 38f, width - 16f, 26f),
-                "PLAYS  1 Wall    2 Whip    3 Waterfall     CALL OFF JAM  Q (Lead only)     RESTART  Enter / R (round over)",
+                new Rect(x + 8f, y + 34f, width - 16f, 26f),
+                "DIRTY  E Elbow    X Trip  (foul only if the ref sees it)     PLAYS  1 Wall    2 Whip    3 Waterfall     CALL OFF Q",
+                _controls,
+                new Color(1f, 0.68f, 0.58f, 1f));
+            DrawLabel(
+                new Rect(x + 8f, y + 64f, width - 16f, 26f),
+                "RESTART  Enter / R (round over)     TUTORIAL  T",
                 _controls,
                 TextDim);
         }

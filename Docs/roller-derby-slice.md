@@ -430,3 +430,24 @@ active or cooling down.
   `SkaterSpecies` match the sheet rows.
 - `DerbySliceChecks` adds movement feel, Whip boost, sprint stamina and roster
   art checks: 767 passed, 0 failed in Unity batch mode.
+
+## Pass 4 update
+
+- Rosters: 6 skaters per team (5 rink + 1 bench). `DerbySub` runs a 1 second
+  changeover; `DerbyGame` swaps the character (name, species, art row) between the
+  rink slot and the bench. `B` requests a player sub; Cryptids AI subs a gassed or
+  hurt skater. Bench reuses the pivot sprite row (slots 0..4 rows unchanged).
+- Referee: `Referee.cs` skates the officials lane at `RefLateral`, follows the
+  pack, and shows a flat vision cone 30 deg wide x 30 ft. `DerbyRef.IsInCone` and
+  `DerbyFouls.RefSees` are pure helpers. HUD shows who he watches.
+- Dirty moves: `E` elbow (stumble + slow, `ElbowStumbleSeconds`), `X` trip
+  (knockdown `TripKnockdownSeconds` 1.5 s), separate cooldowns. Fouls are called
+  only if the target is in the ref cone at the hit: whistle, banner, 15 s penalty
+  box (`DerbyPenaltyBox`), foul counts. Normal blocks never foul.
+- Wall slam: lateral movement is hard-clamped by `DerbyWall.ClampLateral`. Hard
+  wall contact stops the skater, knocks back inward and stuns for 0.5 to 1.0 s
+  scaled by impact speed, with thud, screen shake and dust puff (`DustPuff`).
+- Pace: jammer 19.2, blocker 13.0 ft/s, `MaxImpulseSpeed` 22. `DerbyImpact`
+  scales block launch with attacker speed and boost state (whip/sprint/dash).
+- `DerbySliceChecks` adds roster/sub, ref cone, fouls/penalty box, wall collision
+  and Blitz pace/launch checks: 949 passed, 0 failed.

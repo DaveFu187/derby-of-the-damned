@@ -56,6 +56,13 @@ namespace DerbyOfTheDamned
         /// </summary>
         public static int RowFor(TeamId team, int teamSlot)
         {
+            // Bench skater (slot 5) has no sheet row yet: reuse the pivot's sprite.
+            // The ten rows already wired for slots 0..4 are unchanged.
+            if (teamSlot == DerbyConstants.BenchSlot)
+            {
+                return team == TeamId.Cryptids ? 1 : 7;
+            }
+
             if (team == TeamId.Cryptids)
             {
                 // Slots 0..4 -> ozzy 0, abbot 1, pickles 2, jersey 3, chupa 4.
@@ -71,6 +78,12 @@ namespace DerbyOfTheDamned
                 case 3: return 8; // ghoul
                 default: return 9; // brute
             }
+        }
+
+        /// <summary>Row for a skater who swapped in from the bench: keeps the pivot sprite.</summary>
+        public static int BenchRowFor(TeamId team)
+        {
+            return RowFor(team, DerbyConstants.BenchSlot);
         }
 
         public static Sprite GetSprite(int row, int directionIndex)
