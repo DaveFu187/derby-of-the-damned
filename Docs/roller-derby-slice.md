@@ -532,3 +532,26 @@ active or cooling down.
   marker for those two roles. Sheet PNG is untouched.
 - `DerbySliceChecks` adds `CheckMouseAndPadBindings` and updates the camera fit
   checks for zoom: 1224 passed, 0 failed.
+
+## Pass 8 update (animation strips)
+
+- `Assets/Resources/DerbyArt/anim/anim_<monster>_<move>.png` + `.json`
+  (`frameWidth`, `frameHeight`, `count`, `fps`): 10 monsters x 8 moves
+  (`run`, `punch`, `block`, `elbow`, `trip`, `knockdown`, `wallslam`,
+  `waterfall`), generated in PixelLab in `pixminimax` mode from the roster
+  characters, south direction. `dotd_roster_sheet.png` is untouched.
+- `DerbyAnim` (`Core/DerbyAnim.cs`): `DerbyMove` enum, `DerbyClip`, row to
+  monster key map, `GetClip`, `FrameAt` (run loops, one-shots hold the last
+  frame), and the strip loader. It reads the JSON with a small number parser,
+  sets Point filter, and returns null when the PNG, JSON or size is missing.
+- `Skater`: `ResolveAnimMove` picks Knockdown (knockdown or stumble), WallSlam
+  (wall stun), Waterfall (reaction timer), the short action move (block,
+  elbow, trip, punch) or Run (speed above 0.8). `RefreshSpriteFrame` draws the
+  strip frame when a clip exists, else the existing sheet direction sprite.
+  `StartActionAnim` and `StartWaterfallAnim` set the one-shot timers.
+- `DerbyGame`: `TryBlock` starts Block, `TryDirtyMove` starts Elbow or Trip,
+  the shove power starts Punch, `TriggerWaterfall` starts Waterfall on the
+  jammer.
+- `DerbySliceChecks.CheckAnimationStrips`: 80 strip loads, JSON/frame checks,
+  point filter, sheet pixel scale, missing-strip null fallbacks, sheet slice
+  fallback, frame timing. Total 1992 passed, 0 failed.

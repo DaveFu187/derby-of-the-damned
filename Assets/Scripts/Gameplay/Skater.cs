@@ -24,6 +24,15 @@ namespace DerbyOfTheDamned
         private int _artRow = -1;
         private int _spriteDirection = -1;
 
+        // Pass 8: strip animations from Resources/DerbyArt/anim. A missing strip falls back to the sheet.
+        private DerbyMove _animMove = DerbyMove.None;
+        private float _animClock;
+        private int _animFrame = -1;
+        private DerbyMove _actionAnim = DerbyMove.None;
+        private float _actionAnimTimer;
+        private float _waterfallAnimTimer;
+        private const float RunAnimSpeed = 0.8f;
+
         private float _speedBoostTimer;
         private float _speedBoostMultiplier = 1f;
         private float _laneBurstTimer;
@@ -63,6 +72,9 @@ namespace DerbyOfTheDamned
         public int TeamSlot { get; private set; }
         public int FormationSlot { get; private set; } // 0..3 for pivot and blockers
         public int ArtRow { get { return _artRow; } }
+        public DerbyMove ActiveAnimMove { get { return _animMove; } }
+        public string ActiveAnimClip { get { return _animMove == DerbyMove.None ? "" : DerbyAnim.MoveName(_animMove); } }
+        public bool HasActiveStrip { get { return _animMove != DerbyMove.None && DerbyAnim.GetClip(_artRow, _animMove) != null; } }
         public float Speed { get; private set; }
         public Vector3 ImpulseVelocity;
 
@@ -400,6 +412,11 @@ namespace DerbyOfTheDamned
                 _knockdownTimer = 0f;
                 _stumbleTimer = 0f;
                 _heldTimer = 0f;
+                _actionAnimTimer = 0f;
+                _waterfallAnimTimer = 0f;
+                _animMove = DerbyMove.None;
+                _animClock = 0f;
+                _animFrame = -1;
                 if (_trail != null)
                 {
                     _trail.Clear();
@@ -417,6 +434,12 @@ namespace DerbyOfTheDamned
             _powerKind = DerbyPower.ForSpecies(species);
             _powerState = new DerbyPowerState(_powerKind);
             _spriteDirection = -1;
+            _actionAnim = DerbyMove.None;
+            _actionAnimTimer = 0f;
+            _waterfallAnimTimer = 0f;
+            _animMove = DerbyMove.None;
+            _animClock = 0f;
+            _animFrame = -1;
             RefreshSpriteFrame(true);
         }
 
@@ -450,6 +473,12 @@ namespace DerbyOfTheDamned
             _flashTimer = 0f;
             _flashDuration = 0f;
             _spriteDirection = -1;
+            _actionAnim = DerbyMove.None;
+            _actionAnimTimer = 0f;
+            _waterfallAnimTimer = 0f;
+            _animMove = DerbyMove.None;
+            _animClock = 0f;
+            _animFrame = -1;
             if (_trail != null)
             {
                 _trail.Clear();
@@ -498,6 +527,8 @@ namespace DerbyOfTheDamned
             if (_gassedTimer > 0f) _gassedTimer = Mathf.Max(0f, _gassedTimer - dt);
             if (_powerState != null) _powerState.Tick(dt);
             _softEdgeCooldown = Mathf.Max(0f, _softEdgeCooldown - dt);
+            _actionAnimTimer = Mathf.Max(0f, _actionAnimTimer - dt);
+            _waterfallAnimTimer = Mathf.Max(0f, _waterfallAnimTimer - dt);
 
             if (frozen)
             {
@@ -794,10 +825,71 @@ namespace DerbyOfTheDamned
             }
         }
 
-        /// <summary>Pick the roster sprite for the nearest of the 8 directions to the skater's facing.</summary>
+        /// <summary>Pass 8: short one-shot strip for the attacker (block, elbow, trip, punch).</summary>
+        public void StartActionAnim(DerbyMove move, float seconds)
+        {
+            if (move == DerbyMove.None || seconds <= 0f) return;
+            _actionAnim = move;
+            _actionAnimTimer = Mathf.Max(_actionAnimTimer, seconds);
+        }
+
+        /// <summary>Pass 8: waterfall reaction strip when this skater is caught by the Waterfall play.</summary>
+        public void StartWaterfallAnim(float seconds)
+        {
+            if (seconds <= 0f) return;
+            _waterfallAnimTimer = Mathf.Max(_waterfallAnimTimer, seconds);
+        }
+
+        /// <summary>Pass 8: which strip the skater should show right now. None = roster sheet.</summary>
+        private DerbyMove ResolveAnimMove()
+        {
+            if (_knockdownTimer > 0f || _stumbleTimer > 0f) return DerbyMove.Knockdown;
+            if (_wallStunTimer > 0f) return DerbyMove.WallSlam;
+            if (_waterfallAnimTimer > 0f) return DerbyMove.Waterfall;
+            if (_actionAnimTimer > 0f) return _actionAnim;
+            if (Mathf.Abs(Speed) > RunAnimSpeed) return DerbyMove.Run;
+            return DerbyMove.None;
+        }
+
+        /// <summary>
+        /// Pick the current strip frame, or the roster sheet sprite for the nearest of the
+        /// 8 directions to the skater's facing when the strip is missing.
+        /// </summary>
         private void RefreshSpriteFrame(bool force)
         {
             if (_spriteRenderer == null || _billboardCamera == null || _artRow < 0) return;
+
+            DerbyMove move = ResolveAnimMove();
+            if (move != _animMove)
+            {
+                _animMove = move;
+                _animClock = 0f;
+                _animFrame = -1;
+            }
+            else if (move != DerbyMove.None && !force)
+            {
+                _animClock += Time.deltaTime;
+            }
+
+            if (move != DerbyMove.None)
+            {
+                DerbyClip clip = DerbyAnim.GetClip(_artRow, move);
+                if (clip != null)
+                {
+                    int frame = DerbyAnim.FrameAt(move, clip.Count, _animClock, clip.Fps);
+                    _spriteRenderer.flipX = _backSkating;
+                    if (force || frame != _animFrame || _spriteRenderer.sprite != clip.Frames[frame])
+                    {
+                        _animFrame = frame;
+                        _spriteRenderer.sprite = clip.Frames[frame];
+                    }
+                    // The sheet direction is stale while a strip shows; pick it again when the strip ends.
+                    _spriteDirection = -1;
+                    return;
+                }
+            }
+
+            _animFrame = -1;
             int direction = DerbyArt.DirectionIndex(Forward, _billboardCamera.transform.rotation);
             _spriteRenderer.flipX = _backSkating;
             if (!force && direction == _spriteDirection) return;

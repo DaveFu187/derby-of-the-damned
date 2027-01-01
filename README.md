@@ -506,3 +506,41 @@ Not viewed in Play mode: this pass was checked by headless slice checks only.
    torso, and a `JAMMER` or `PIVOT` tag over those two roles.
 
 Not viewed in Play mode: this pass was checked by headless slice checks only.
+
+## Pass 8 update (monster animation strips from PixelLab)
+
+- Every roster monster now has eight action strips in
+  `Assets/Resources/DerbyArt/anim/`, named `anim_<monster>_<move>.png`, each
+  with a small `.json` (`frameWidth`, `frameHeight`, `count`, `fps`). Monsters:
+  `ozzy`, `abbot`, `pickles`, `jersey`, `chupa`, `mummy`, `bones`, `vlad`,
+  `ghoul`, `brute`. Moves: `run`, `punch`, `block`, `elbow`, `trip`,
+  `knockdown` (16 frames, fall and get up), `wallslam`, `waterfall`.
+- All strips come from PixelLab characters as 88x88 (jersey 92x92, several
+  84x84) frames facing south. The roster sheet `dotd_roster_sheet.png` is
+  unchanged.
+- Game wiring (`DerbyAnim`, `Skater`): run loops while a skater moves; block,
+  elbow, trip and the shove power (punch) play as short one-shot actions on the
+  attacker; knockdown plays for hits (elbow stumble) and falls (trip, charge);
+  wall slam plays while a skater is stunned against the rail; waterfall plays
+  when a skater is caught by the Waterfall play. A missing strip falls back to
+  the existing 8-direction roster sheet.
+- `DerbySliceChecks` now runs 1992 checks: all 80 strips load in Resources,
+  frame counts and sizes match the JSON, strips use point filter and keep the
+  sheet pixel scale, missing strips return null, the sheet still slices, and
+  frame timing loops run and holds the last frame for one-shots. Batch run:
+  1992 passed, 0 failed.
+
+### Pass 8: what to check in Play mode
+
+1. Move skaters at speed: legs should animate with the run strip. Stop and
+   the roster sheet idle returns.
+2. Block, elbow and trip: the attacker should flash into its action pose.
+   The target of an elbow should play the knockdown strip (stumble), and a
+   tripped skater should fall and get back up.
+3. Push a skater into the outer rail: the wall slam strip should play while
+   it is stunned.
+4. Trigger the Waterfall play (key 3 or AI): the caught jammer should show the
+   waterfall reaction.
+5. Watch facing: strips face south (toward the camera), so a skater moving
+   away from the camera still shows the south-facing action pose during the
+   strip. The idle sheet still uses all 8 directions.

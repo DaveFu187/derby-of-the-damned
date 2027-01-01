@@ -1096,6 +1096,7 @@ namespace DerbyOfTheDamned
             if (!IsInPack(blocker)) return;
 
             blocker.StartBlockCooldown();
+            blocker.StartActionAnim(DerbyMove.Block, DerbyAnim.BlockAnimSeconds);
 
             TeamId opposing = Other(blocker.Team);
             Skater best = null;
@@ -1669,6 +1670,7 @@ namespace DerbyOfTheDamned
             jammer.ReceiveBlock(
                 pushDirection * DerbyConstants.WaterfallImpulse,
                 DerbyConstants.WaterfallSlowFactor);
+            jammer.StartWaterfallAnim(DerbyAnim.WaterfallAnimSeconds);
             blocker.ScaleSpeed(0.25f);
             blocker.AddImpulse(-pushDirection * 2.0f);
 
@@ -1966,6 +1968,7 @@ namespace DerbyOfTheDamned
             if (target == null) return false;
 
             attacker.StartDirtyCooldown(move);
+            attacker.StartActionAnim(move == DirtyMove.Elbow ? DerbyMove.Elbow : DerbyMove.Trip, DerbyAnim.DirtyAnimSeconds);
             Vector3 push = target.GroundPosition - attacker.GroundPosition;
             push.y = 0f;
             if (push.sqrMagnitude < 0.0001f)
@@ -2140,6 +2143,7 @@ namespace DerbyOfTheDamned
             if (power == MonsterPower.Shove)
             {
                 victim.ApplyPowerPush(push * DerbyConstants.PowerShoveImpulse, DerbyConstants.PowerShoveSlowFactor);
+                user.StartActionAnim(DerbyMove.Punch, DerbyAnim.PunchAnimSeconds);
                 DerbySfx.PlayThud(victim.GroundPosition);
                 if (refSees) CallFoul(user, DerbyPower.FoulName(power), false);
             }

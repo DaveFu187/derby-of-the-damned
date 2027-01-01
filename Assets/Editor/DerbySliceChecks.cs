@@ -78,6 +78,7 @@ namespace DerbyOfTheDamned.EditorTools
             CheckDirtyHitReach();
             CheckSoftEdge();
             CheckMouseAndPadBindings();
+            CheckAnimationStrips();
 
             Debug.Log("DERBY CHECKS: " + _passed + " passed, " + Failures.Count + " failed.");
             for (int i = 0; i < Failures.Count; i++)
@@ -1324,6 +1325,74 @@ namespace DerbyOfTheDamned.EditorTools
             Color cryptidsAccent = DerbyConstants.TeamAccentColor(TeamId.Cryptids);
             Check(ghastlyAccent.g > ghastlyAccent.r && ghastlyAccent.g > ghastlyAccent.b, "Ghastly accent is green");
             Check(cryptidsAccent.r > 0.8f && cryptidsAccent.g > 0.8f && cryptidsAccent.b > 0.8f, "Cryptids accent is white");
+        }
+
+        // ---------- 28. Pass 8: per-monster animation strips and sheet fallback ----------
+        private static void CheckAnimationStrips()
+        {
+            string[] moves = { "run", "punch", "block", "elbow", "trip", "knockdown", "wallslam", "waterfall" };
+            string[] keys = { "ozzy", "abbot", "pickles", "jersey", "chupa", "mummy", "bones", "vlad", "ghoul", "brute" };
+
+            Check(DerbyAnim.MoveNames.Length == moves.Length, "There are 8 strip move names");
+            for (int m = 0; m < moves.Length; m++)
+            {
+                Check(DerbyAnim.MoveNames[m] == moves[m], "Strip move " + m + " is " + moves[m]);
+                Check(DerbyAnim.MoveName((DerbyMove)(m + 1)) == moves[m], "DerbyMove " + (m + 1) + " maps to strip " + moves[m]);
+            }
+            Check(DerbyAnim.MoveName(DerbyMove.None) == "", "No move has no strip name");
+            Check(DerbyAnim.GetClip(0, DerbyMove.None) == null, "No-move strip is null");
+            Check(DerbyAnim.ResourcePath(0, "run") == "DerbyArt/anim/anim_ozzy_run", "Ozzy run resource path");
+            Check(DerbyAnim.ResourcePath(7, "elbow") == "DerbyArt/anim/anim_vlad_elbow", "Vlad elbow resource path");
+            Check(DerbyAnim.ResourcePath(99, "run") == null, "Out-of-range row has no resource path");
+
+            int loaded = 0;
+            for (int row = 0; row < DerbyConstants.RosterRows; row++)
+            {
+                Check(DerbyAnim.MonsterForRow(row) == keys[row], "Row " + row + " animation key is " + keys[row]);
+                for (int m = 0; m < moves.Length; m++)
+                {
+                    string move = moves[m];
+                    DerbyClip clip = DerbyAnim.GetClip(row, move);
+                    Check(clip != null, "Strip loads " + keys[row] + " " + move);
+                    if (clip == null) continue;
+                    loaded++;
+                    int expectedCount = move == "knockdown" ? 16 : 8;
+                    Check(clip.Count == expectedCount, keys[row] + " " + move + " has " + expectedCount + " frames (got " + clip.Count + ")");
+                    Check(clip.Fps > 0f, keys[row] + " " + move + " has a positive fps");
+                    Check(clip.FrameWidth > 0 && clip.FrameHeight > 0, keys[row] + " " + move + " has a frame size");
+                    Check(clip.Frames[0] != null && clip.Frames[clip.Count - 1] != null, keys[row] + " " + move + " frames are sprites");
+                    if (clip.Count > 0 && clip.Frames[0] != null)
+                    {
+                        Texture2D tex = clip.Frames[0].texture;
+                        Check(tex != null && tex.width == clip.FrameWidth * clip.Count && tex.height == clip.FrameHeight,
+                            keys[row] + " " + move + " strip is one row of frames");
+                        CheckNear(clip.Frames[0].rect.width, clip.FrameWidth, 0.01f, keys[row] + " " + move + " frame width");
+                        CheckNear(clip.Frames[0].bounds.size.y, clip.FrameHeight / DerbyArt.PixelsPerUnit, 0.01f,
+                            keys[row] + " " + move + " keeps sheet pixel scale");
+                        Check(tex != null && tex.filterMode == FilterMode.Point, keys[row] + " " + move + " strip uses point filter");
+                    }
+                }
+            }
+            Check(loaded == moves.Length * DerbyConstants.RosterRows, "All 80 strips load in Resources/DerbyArt/anim");
+
+            // Missing strips fall back: null clip, and the roster sheet still slices.
+            Check(DerbyAnim.GetClip(0, "nosuchmove") == null, "Unknown move strip is null (sheet fallback)");
+            Check(DerbyAnim.GetClip(2, "punch2") == null, "Unknown move name is null for any row");
+            Check(DerbyAnim.GetClip(-1, "run") == null, "Row below range returns null");
+            Check(DerbyAnim.GetClip(DerbyConstants.RosterRows, "run") == null, "Row above range returns null");
+            Check(DerbyAnim.MonsterForRow(-1) == null && DerbyAnim.MonsterForRow(10) == null, "Out-of-range monster key is null");
+            Check(!DerbyAnim.HasClip(0, "fly"), "HasClip is false for a missing strip");
+            Check(DerbyAnim.HasClip(0, "run"), "HasClip is true for Ozzy run");
+            Check(DerbyArt.GetSprite(0, 0) != null, "Roster sheet sprite still slices when a strip is missing");
+
+            // Frame timing: run loops, one-shots hold the last frame.
+            Check(DerbyAnim.FrameAt(DerbyMove.Run, 8, 0f, 12f) == 0, "Run starts on frame 0");
+            Check(DerbyAnim.FrameAt(DerbyMove.Run, 8, 0.75f, 12f) == 1, "Run wraps: frame 9 of 8 is frame 1");
+            Check(DerbyAnim.FrameAt(DerbyMove.Run, 8, 10f, 12f) < 8, "Run keeps looping");
+            Check(DerbyAnim.FrameAt(DerbyMove.Knockdown, 16, 0f, 12f) == 0, "Knockdown starts on frame 0");
+            Check(DerbyAnim.FrameAt(DerbyMove.Knockdown, 16, 10f, 12f) == 15, "One-shot holds its last frame");
+            Check(DerbyAnim.FrameAt(DerbyMove.Elbow, 8, -5f, 12f) == 0, "Negative time clamps to frame 0");
+            Check(DerbyAnim.FrameAt(DerbyMove.Run, 0, 1f, 12f) == 0, "Zero frame count is safe");
         }
     }
 }
