@@ -43,6 +43,33 @@ namespace DerbyOfTheDamned
         private GUIStyle _overlayDash;
         private GUIStyle _overlayHint;
         private GUIStyle _controls;
+        private GUIStyle _button;
+        private GUIStyle _tutorialTag;
+        private GUIStyle _tutorialTitle;
+        private GUIStyle _tutorialBody;
+        private GUIStyle _tutorialCard;
+        private GUIStyle _tutorialSmall;
+        private GUIStyle _keyLabel;
+
+        private static readonly string[] TutorialTitles =
+        {
+            "THE OVAL",
+            "WHO IS WHO",
+            "SCORING",
+            "LEAD JAMMER",
+            "CONTROLS",
+            "THE THREE PLAYS"
+        };
+
+        private static readonly string[] TutorialBodies =
+        {
+            "Skate around the oval counter-clockwise.\n\nThe pack starts just past the white pivot line. Your jammer starts 30 ft behind at the gold jammer line.\n\nStay inside the lane lines. Pushing into the edge stops you at the line.",
+            "JAMMER - star marker. Scores the points.\n\nPIVOT - double stripe. Leads the blockers.\n\nBLOCKERS x3 - protect the jammer and hold the pack.\n\nYou control the purple Ghastly Monsters. Press Tab to switch skater.",
+            "The first time your jammer passes the whole pack, it scores nothing.\n\nAfter that, each opposing blocker you pass scores 1 point.\n\nPass all four (pivot + 3 blockers) for 4 points per lap.",
+            "The first jammer to pass the whole pack cleanly earns Lead Jammer.\n\nThe team with Lead can press Q to call off the jam early.\n\nWhen you have Lead and you are ahead, call it off before the other jammer scores.",
+            "W A S D or Arrows - move. Up goes toward the top of the screen. Right goes toward screen right.\n\nLeft Shift - juke dash.\nSpace - block (pivot and blockers, in the pack).\n1 / 2 / 3 - Wall / Whip / Waterfall.\nTab - switch skater.   Q - call off (Lead only).\nEnter / R - restart after the jam.",
+            "1  WALL - two blockers link side by side in front of the enemy jammer.\n\n2  WHIP - a teammate slings your jammer forward fast.\n\n3  WATERFALL - a blocker skates backward into the enemy jammer.\n\nPick one in the pre-jam to start it at the whistle, or call it live."
+        };
 
         public void Initialize(DerbyGame game)
         {
@@ -97,6 +124,21 @@ namespace DerbyOfTheDamned
             _overlayDash = MakeStyle(40, FontStyle.Bold, TextAnchor.MiddleCenter);
             _overlayHint = MakeStyle(24, FontStyle.Bold, TextAnchor.MiddleCenter);
             _controls = MakeStyle(18, FontStyle.Normal, TextAnchor.MiddleCenter);
+
+            _button = MakeStyle(22, FontStyle.Bold, TextAnchor.MiddleCenter);
+            _button.normal.background = null;
+            _button.hover.background = null;
+            _button.active.background = null;
+            _button.focused.background = null;
+            _button.hover.textColor = ReadyColor;
+            _button.active.textColor = ReadyColor;
+            _tutorialTag = MakeStyle(18, FontStyle.Bold, TextAnchor.MiddleLeft);
+            _tutorialTitle = MakeStyle(46, FontStyle.Bold, TextAnchor.MiddleLeft);
+            _tutorialBody = MakeStyle(23, FontStyle.Normal, TextAnchor.UpperLeft);
+            _tutorialBody.wordWrap = true;
+            _tutorialCard = MakeStyle(20, FontStyle.Bold, TextAnchor.MiddleCenter);
+            _tutorialSmall = MakeStyle(17, FontStyle.Normal, TextAnchor.MiddleCenter);
+            _keyLabel = MakeStyle(26, FontStyle.Bold, TextAnchor.MiddleCenter);
         }
 
         private void DrawRect(Rect rect, Color color)
@@ -137,10 +179,244 @@ namespace DerbyOfTheDamned
             DrawControlPanel(w);
             DrawControlsBar(w, h);
 
-            if (_game.State == JamState.PreJam) DrawPreJam(w, h);
-            if (_game.State == JamState.RoundOver) DrawRoundOver(w, h);
+            if (_game.State == JamState.PreJam && !_game.TutorialOpen) DrawPreJam(w, h);
+            if (_game.State == JamState.RoundOver && !_game.TutorialOpen) DrawRoundOver(w, h);
 
             DrawBanner(w);
+            DrawTutorialButton(w, h);
+
+            if (!_game.TutorialOpen && Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.T)
+            {
+                _game.OpenTutorial();
+            }
+
+            if (_game.TutorialOpen) DrawTutorial(w, h);
+        }
+
+        // ---------- Tutorial ----------
+        private bool DrawButton(Rect rect, string label, Color background)
+        {
+            DrawRect(rect, background);
+            bool clicked = GUI.Button(rect, label, _button);
+            DrawRect(new Rect(rect.x, rect.y, rect.width, 2f), new Color(1f, 1f, 1f, 0.25f));
+            return clicked;
+        }
+
+        private void DrawTutorialButton(float w, float h)
+        {
+            float x = w - 24f - 190f;
+            float y = 24f + 142f + 10f;
+            Rect rect = new Rect(x, y, 190f, 34f);
+            if (DrawButton(rect, "TUTORIAL  (T)", new Color(0.08f, 0.09f, 0.13f, 0.92f)))
+            {
+                _game.OpenTutorial();
+            }
+        }
+
+        private void DrawTutorial(float w, float h)
+        {
+            // Pause the game behind the overlay and dim the rink.
+            DrawRect(new Rect(0f, 0f, w, h), new Color(0.01f, 0.012f, 0.02f, 0.78f));
+
+            int step = Mathf.Clamp(_game.TutorialStep, 0, DerbyConstants.TutorialStepCount - 1);
+            const float panelWidth = 1180f;
+            const float panelHeight = 720f;
+            float x = (w - panelWidth) * 0.5f;
+            float y = (h - panelHeight) * 0.5f;
+            DrawPanel(new Rect(x, y, panelWidth, panelHeight), new Color(0.05f, 0.056f, 0.078f, 0.98f));
+            DrawRect(new Rect(x, y, panelWidth, 4f), ReadyColor);
+
+            DrawLabel(
+                new Rect(x + 44f, y + 22f, panelWidth - 88f, 26f),
+                "TUTORIAL   " + (step + 1) + " / " + DerbyConstants.TutorialStepCount,
+                _tutorialTag,
+                TextDim);
+            DrawLabel(new Rect(x + 44f, y + 52f, 600f, 60f), TutorialTitles[step], _tutorialTitle, TextMain);
+
+            // Text column on the left.
+            DrawLabel(new Rect(x + 44f, y + 130f, 560f, 440f), TutorialBodies[step], _tutorialBody, TextMain);
+
+            // Diagram panel on the right.
+            Rect diagram = new Rect(x + 640f, y + 128f, 496f, 440f);
+            DrawRect(diagram, new Color(0.025f, 0.03f, 0.045f, 0.9f));
+            DrawRect(new Rect(diagram.x, diagram.y, diagram.width, 2f), new Color(1f, 1f, 1f, 0.12f));
+            DrawTutorialDiagram(diagram, step);
+
+            // Buttons.
+            float buttonY = y + panelHeight - 78f;
+            if (DrawButton(new Rect(x + 44f, buttonY, 160f, 46f), "SKIP", new Color(0.12f, 0.13f, 0.18f, 1f)))
+            {
+                _game.CloseTutorial();
+                return;
+            }
+
+            DrawLabel(
+                new Rect(x + 220f, buttonY, panelWidth - 440f, 46f),
+                "Click the buttons or press Right Arrow / Enter",
+                _tutorialSmall,
+                TextDim);
+
+            if (step > 0)
+            {
+                if (DrawButton(new Rect(x + panelWidth - 364f, buttonY, 140f, 46f), "BACK", new Color(0.12f, 0.13f, 0.18f, 1f)))
+                {
+                    _game.PreviousTutorialStep();
+                }
+            }
+
+            string nextLabel = step == DerbyConstants.TutorialStepCount - 1 ? "START THE JAM" : "NEXT";
+            float nextWidth = step == DerbyConstants.TutorialStepCount - 1 ? 220f : 180f;
+            if (DrawButton(new Rect(x + panelWidth - 44f - nextWidth, buttonY, nextWidth, 46f), nextLabel, new Color(0.55f, 0.4f, 0.12f, 1f)))
+            {
+                _game.NextTutorialStep();
+                return;
+            }
+
+            if (Event.current.type == EventType.KeyDown)
+            {
+                if (Event.current.keyCode == KeyCode.RightArrow || Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter)
+                {
+                    _game.NextTutorialStep();
+                }
+                else if (Event.current.keyCode == KeyCode.LeftArrow)
+                {
+                    _game.PreviousTutorialStep();
+                }
+                else if (Event.current.keyCode == KeyCode.Escape)
+                {
+                    _game.CloseTutorial();
+                }
+            }
+        }
+
+        private void DrawTutorialDiagram(Rect area, int step)
+        {
+            float cx = area.x + area.width * 0.5f;
+            float cy = area.y + area.height * 0.5f;
+            Color gold = DerbyConstants.JammerMarkerColor;
+            Color ghastly = DerbyConstants.GhastlyColor;
+            Color cryptids = DerbyConstants.CryptidsColor;
+
+            if (step == 0)
+            {
+                // Oval with counter-clockwise travel arrow.
+                float rx = 190f;
+                float ry = 130f;
+                for (int i = 0; i < 72; i++)
+                {
+                    float angle = i * Mathf.PI * 2f / 72f;
+                    float px = cx + Mathf.Cos(angle) * rx;
+                    float py = cy - Mathf.Sin(angle) * ry;
+                    DrawRect(new Rect(px - 3f, py - 3f, 6f, 6f), new Color(0.75f, 0.78f, 0.86f, 0.9f));
+                }
+                // Travel goes counter-clockwise on screen: arrow near the right turn.
+                DrawLabel(new Rect(cx + rx + 8f, cy - 16f, 70f, 30f), "^^", _keyLabel, ReadyColor);
+                DrawLabel(new Rect(cx - 170f, cy - ry - 48f, 340f, 26f), "PACK STARTS HERE (PIVOT LINE)", _tutorialSmall, TextMain);
+                DrawRect(new Rect(cx - 2f, cy - ry + 4f, 4f, 26f), TextMain);
+                DrawLabel(new Rect(cx - 190f, cy + ry + 14f, 380f, 26f), "JAMMER STARTS 30 FT BEHIND", _tutorialSmall, gold);
+                DrawRect(new Rect(cx - 70f, cy + ry - 18f, 140f, 10f), gold);
+                DrawLabel(new Rect(cx - 180f, cy - 14f, 360f, 28f), "SKATE COUNTER-CLOCKWISE", _tutorialSmall, ReadyColor);
+            }
+            else if (step == 1)
+            {
+                float rowY = area.y + 78f;
+                DrawRect(new Rect(cx - 90f, rowY - 8f, 180f, 108f), new Color(0.1f, 0.11f, 0.16f, 1f));
+                DrawRect(new Rect(cx - 34f, rowY + 14f, 68f, 68f), gold);
+                DrawLabel(new Rect(cx - 34f, rowY + 14f, 68f, 68f), "*", _overlayDash, new Color(0.12f, 0.1f, 0.02f, 1f));
+                DrawLabel(new Rect(cx - 150f, rowY + 108f, 300f, 26f), "JAMMER  -  STAR  -  SCORES", _tutorialSmall, gold);
+
+                rowY = area.y + 214f;
+                DrawRect(new Rect(cx - 90f, rowY - 8f, 180f, 108f), new Color(0.1f, 0.11f, 0.16f, 1f));
+                DrawRect(new Rect(cx - 34f, rowY + 14f, 20f, 68f), TextMain);
+                DrawRect(new Rect(cx + 14f, rowY + 14f, 20f, 68f), TextMain);
+                DrawLabel(new Rect(cx - 150f, rowY + 108f, 300f, 26f), "PIVOT  -  DOUBLE STRIPE  -  LEADS", _tutorialSmall, TextMain);
+
+                rowY = area.y + 350f;
+                DrawRect(new Rect(cx - 130f, rowY - 8f, 260f, 80f), new Color(0.1f, 0.11f, 0.16f, 1f));
+                DrawRect(new Rect(cx - 104f, rowY + 8f, 48f, 48f), ghastly);
+                DrawRect(new Rect(cx - 24f, rowY + 8f, 48f, 48f), ghastly);
+                DrawRect(new Rect(cx + 56f, rowY + 8f, 48f, 48f), cryptids);
+                DrawLabel(new Rect(cx - 200f, rowY + 78f, 400f, 26f), "BLOCKERS x3  -  PROTECT THE JAMMER", _tutorialSmall, ghastly);
+            }
+            else if (step == 2)
+            {
+                float rowY = area.y + 110f;
+                DrawLabel(new Rect(area.x + 20f, rowY - 62f, area.width - 40f, 26f), "FIRST PASS THROUGH THE PACK", _tutorialSmall, TextDim);
+                DrawRect(new Rect(cx - 30f, rowY, 60f, 60f), gold);
+                DrawLabel(new Rect(cx - 30f, rowY, 60f, 60f), "J", _keyLabel, new Color(0.12f, 0.1f, 0.02f, 1f));
+                DrawRect(new Rect(cx + 70f, rowY, 48f, 48f), cryptids);
+                DrawRect(new Rect(cx + 130f, rowY, 48f, 48f), cryptids);
+                DrawRect(new Rect(cx + 190f, rowY, 48f, 48f), cryptids);
+                DrawLabel(new Rect(area.x + 20f, rowY + 84f, area.width - 40f, 30f), "0 POINTS", _readyText, TextMain);
+
+                rowY = area.y + 290f;
+                DrawLabel(new Rect(area.x + 20f, rowY - 62f, area.width - 40f, 26f), "EVERY LATER PASS", _tutorialSmall, TextDim);
+                DrawRect(new Rect(cx - 30f, rowY, 60f, 60f), gold);
+                DrawLabel(new Rect(cx - 30f, rowY, 60f, 60f), "J", _keyLabel, new Color(0.12f, 0.1f, 0.02f, 1f));
+                DrawRect(new Rect(cx + 70f, rowY, 48f, 48f), cryptids);
+                DrawRect(new Rect(cx + 130f, rowY, 48f, 48f), cryptids);
+                DrawRect(new Rect(cx + 190f, rowY, 48f, 48f), cryptids);
+                DrawLabel(new Rect(cx + 76f, rowY - 44f, 140f, 30f), "+1  +1  +1", _readyText, ReadyColor);
+                DrawLabel(new Rect(area.x + 20f, rowY + 84f, area.width - 40f, 30f), "1 POINT PER OPPONENT PASSED", _tutorialSmall, ReadyColor);
+            }
+            else if (step == 3)
+            {
+                float rowY = area.y + 104f;
+                DrawRect(new Rect(cx - 150f, rowY, 60f, 60f), gold);
+                DrawLabel(new Rect(cx - 150f, rowY, 60f, 60f), "J", _keyLabel, new Color(0.12f, 0.1f, 0.02f, 1f));
+                DrawLabel(new Rect(cx - 80f, rowY + 4f, 300f, 52f), "FIRST CLEAN PASS\n= LEAD JAMMER", _tutorialBody, ReadyColor);
+
+                rowY = area.y + 206f;
+                DrawLabel(new Rect(area.x + 20f, rowY, area.width - 40f, 30f), "LEAD JAMMER CAN END THE JAM EARLY", _tutorialSmall, TextMain);
+                DrawRect(new Rect(cx - 62f, rowY + 46f, 124f, 116f), new Color(0.1f, 0.11f, 0.16f, 1f));
+                DrawRect(new Rect(cx - 58f, rowY + 50f, 116f, 108f), new Color(0.16f, 0.17f, 0.24f, 1f));
+                DrawLabel(new Rect(cx - 58f, rowY + 50f, 116f, 108f), "Q", _overlayScore, gold);
+                DrawLabel(new Rect(area.x + 20f, rowY + 174f, area.width - 40f, 28f), "PRESS Q TO CALL OFF THE JAM", _tutorialSmall, gold);
+            }
+            else if (step == 4)
+            {
+                // Key layout diagram.
+                float key = 62f;
+                float left = cx - 150f;
+                float top = area.y + 54f;
+                DrawKey(new Rect(left + key + 6f, top, key, key), "W", gold);
+                DrawKey(new Rect(left, top + key + 6f, key, key), "A", TextMain);
+                DrawKey(new Rect(left + key + 6f, top + key + 6f, key, key), "S", TextMain);
+                DrawKey(new Rect(left + (key + 6f) * 2f, top + key + 6f, key, key), "D", TextMain);
+                DrawLabel(new Rect(left + 220f, top, 220f, 28f), "UP = TOP OF SCREEN", _tutorialSmall, gold);
+                DrawLabel(new Rect(left + 220f, top + 34f, 220f, 28f), "RIGHT = SCREEN RIGHT", _tutorialSmall, gold);
+                DrawLabel(new Rect(left + 220f, top + 78f, 220f, 56f), "Movement follows\nthe camera.", _tutorialSmall, TextDim);
+
+                float rowY = area.y + 244f;
+                DrawLabel(new Rect(area.x + 16f, rowY, area.width - 32f, 26f), "SPACE  BLOCK     TAB  SWITCH SKATER", _tutorialSmall, TextMain);
+                DrawLabel(new Rect(area.x + 16f, rowY + 34f, area.width - 32f, 26f), "SHIFT  JUKE DASH     Q  CALL OFF", _tutorialSmall, TextMain);
+                DrawLabel(new Rect(area.x + 16f, rowY + 74f, area.width - 32f, 26f), "1 / 2 / 3  PLAYS", _tutorialSmall, ReadyColor);
+                DrawLabel(new Rect(area.x + 16f, rowY + 112f, area.width - 32f, 26f), "ENTER / R  RESTART AFTER THE JAM", _tutorialSmall, TextDim);
+            }
+            else
+            {
+                float cardW = area.width - 56f;
+                float cardH = 104f;
+                float cardX = area.x + 28f;
+                DrawPlayCard(new Rect(cardX, area.y + 40f, cardW, cardH), "1  WALL", "Two blockers link side by side\nin front of the enemy jammer.", ReadyColor);
+                DrawPlayCard(new Rect(cardX, area.y + 164f, cardW, cardH), "2  WHIP", "A teammate slings your jammer\nforward for a fast burst.", ReadyColor);
+                DrawPlayCard(new Rect(cardX, area.y + 288f, cardW, cardH), "3  WATERFALL", "A blocker skates backward\ninto the enemy jammer.", ReadyColor);
+            }
+        }
+
+        private void DrawKey(Rect rect, string label, Color color)
+        {
+            DrawRect(rect, new Color(0.13f, 0.14f, 0.2f, 1f));
+            DrawRect(new Rect(rect.x, rect.y + rect.height - 3f, rect.width, 3f), color);
+            DrawLabel(rect, label, _keyLabel, color);
+        }
+
+        private void DrawPlayCard(Rect rect, string title, string description, Color accent)
+        {
+            DrawRect(rect, new Color(0.08f, 0.09f, 0.13f, 1f));
+            DrawRect(new Rect(rect.x, rect.y, 4f, rect.height), accent);
+            DrawLabel(new Rect(rect.x + 18f, rect.y + 8f, rect.width - 36f, 30f), title, _tutorialCard, accent);
+            DrawLabel(new Rect(rect.x + 18f, rect.y + 40f, rect.width - 36f, 60f), description, _tutorialSmall, TextMain);
         }
 
         // ---------- Top scoreboard ----------

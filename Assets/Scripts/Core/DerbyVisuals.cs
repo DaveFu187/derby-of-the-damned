@@ -84,14 +84,20 @@ namespace DerbyOfTheDamned
 
         public static Mesh CreateTrackRingMesh(DerbyTrack track, float y, int segments)
         {
+            return CreateTrackBandMesh(track, -DerbyConstants.TrackHalfWidth, DerbyConstants.TrackHalfWidth, y, segments, "TrackRing");
+        }
+
+        /// <summary>Flat band between two lateral offsets on the track, at height y.</summary>
+        public static Mesh CreateTrackBandMesh(DerbyTrack track, float innerLateral, float outerLateral, float y, int segments, string name)
+        {
             Vector3[] vertices = new Vector3[(segments + 1) * 2];
             int[] triangles = new int[segments * 6];
 
             for (int i = 0; i <= segments; i++)
             {
                 float s = track.Length * i / segments;
-                Vector3 inner = track.PositionAt(s, -DerbyConstants.TrackHalfWidth);
-                Vector3 outer = track.PositionAt(s, DerbyConstants.TrackHalfWidth);
+                Vector3 inner = track.PositionAt(s, innerLateral);
+                Vector3 outer = track.PositionAt(s, outerLateral);
                 vertices[i * 2] = new Vector3(inner.x, y, inner.z);
                 vertices[i * 2 + 1] = new Vector3(outer.x, y, outer.z);
             }
@@ -111,7 +117,39 @@ namespace DerbyOfTheDamned
                 triangles[t + 5] = d;
             }
 
-            return FinishMesh("TrackRing", vertices, triangles);
+            return FinishMesh(name, vertices, triangles);
+        }
+
+        /// <summary>Vertical outer wall (rink lip) from topY down to bottomY at a lateral offset. Faces outward.</summary>
+        public static Mesh CreateTrackWallMesh(DerbyTrack track, float lateral, float topY, float bottomY, int segments, string name)
+        {
+            Vector3[] vertices = new Vector3[(segments + 1) * 2];
+            int[] triangles = new int[segments * 6];
+
+            for (int i = 0; i <= segments; i++)
+            {
+                float s = track.Length * i / segments;
+                Vector3 p = track.PositionAt(s, lateral);
+                vertices[i * 2] = new Vector3(p.x, topY, p.z);
+                vertices[i * 2 + 1] = new Vector3(p.x, bottomY, p.z);
+            }
+
+            for (int i = 0; i < segments; i++)
+            {
+                int t = i * 6;
+                int a = i * 2;       // top i
+                int b = a + 2;       // top i+1
+                int c = a + 3;       // bottom i+1
+                int d = a + 1;       // bottom i
+                triangles[t] = a;
+                triangles[t + 1] = b;
+                triangles[t + 2] = c;
+                triangles[t + 3] = a;
+                triangles[t + 4] = c;
+                triangles[t + 5] = d;
+            }
+
+            return FinishMesh(name, vertices, triangles);
         }
 
         public static Mesh CreateInfieldMesh(DerbyTrack track, float y, int segments)

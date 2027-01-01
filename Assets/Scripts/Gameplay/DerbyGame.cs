@@ -39,16 +39,18 @@ namespace DerbyOfTheDamned
         };
 
         // Start slots per team, indexed [team, teamSlot]. Slot 0 jammer, 1 pivot, 2-4 blockers.
+        // Feet on the WFTDA track: jammers start behind the jammer line (30 ft behind the
+        // pivot line), the pack starts a few feet past the pivot line.
         private static readonly float[,] StartS =
         {
-            { -3.3f, 2.0f, 0.8f, 0.8f, 2.0f },
-            { -4.7f, 2.0f, 0.8f, 0.8f, 2.0f }
+            { -32f, 6f, 3f, 3f, 6f },
+            { -34f, 6f, 3f, 3f, 6f }
         };
 
         private static readonly float[,] StartLateral =
         {
-            { -0.7f, -0.55f, -1.65f, 0.55f, 1.65f },
-            { 0.7f, 0.55f, -0.55f, 1.65f, -1.65f }
+            { -1.0f, -0.9f, -2.5f, 0.9f, 2.5f },
+            { 1.0f, 0.9f, -0.9f, 2.5f, -2.5f }
         };
 
         private DerbyTrack _track;
@@ -77,6 +79,10 @@ namespace DerbyOfTheDamned
         private float _noLeadWarnTimer;
         private float _aiPlayTimer;
         private int _aiPreJamCursor;
+
+        // Tutorial overlay
+        private bool _tutorialOpen;
+        private int _tutorialStep;
 
         // ---------- Public read-only state for the HUD ----------
         public JamState State { get { return _state; } }
@@ -150,6 +156,44 @@ namespace DerbyOfTheDamned
             return _trackers[(int)team].Trip;
         }
 
+        // ---------- Tutorial ----------
+        public bool TutorialOpen { get { return _tutorialOpen; } }
+        public int TutorialStep { get { return _tutorialStep; } }
+
+        public void OpenTutorial()
+        {
+            _tutorialOpen = true;
+            _tutorialStep = 0;
+            Time.timeScale = 0f;
+        }
+
+        public void NextTutorialStep()
+        {
+            if (!_tutorialOpen) return;
+            _tutorialStep++;
+            if (_tutorialStep >= DerbyConstants.TutorialStepCount) CloseTutorial();
+        }
+
+        public void PreviousTutorialStep()
+        {
+            if (!_tutorialOpen) return;
+            _tutorialStep = Mathf.Max(0, _tutorialStep - 1);
+        }
+
+        public void CloseTutorial()
+        {
+            _tutorialOpen = false;
+            _tutorialStep = 0;
+            Time.timeScale = 1f;
+            PlayerPrefs.SetInt(DerbyConstants.TutorialSeenKey, 1);
+            PlayerPrefs.Save();
+        }
+
+        private void OnDestroy()
+        {
+            if (_tutorialOpen) Time.timeScale = 1f;
+        }
+
         // ---------- Unity lifecycle ----------
         private void Awake()
         {
@@ -168,6 +212,9 @@ namespace DerbyOfTheDamned
 
             _aiPreJamCursor = 0;
             ResetRound();
+
+            // First Play: open the tutorial. After Skip or Finish, the flag stops it.
+            if (PlayerPrefs.GetInt(DerbyConstants.TutorialSeenKey, 0) == 0) OpenTutorial();
         }
 
         private void EnsureCameraAndLight()
@@ -184,10 +231,11 @@ namespace DerbyOfTheDamned
             _camera = cam;
             _camera.orthographic = true;
             _camera.nearClipPlane = 0.3f;
-            _camera.farClipPlane = 150f;
+            _camera.farClipPlane = 1200f;
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = new Color(0.045f, 0.05f, 0.065f, 1f);
-            _camera.transform.rotation = Quaternion.Euler(DerbyConstants.CameraTiltDegrees, 0f, 0f);
+            // Classic isometric angle: yaw 45, pitch 35, looking down at the rink.
+            _camera.transform.rotation = Quaternion.Euler(DerbyConstants.CameraPitchDegrees, DerbyConstants.CameraYawDegrees, 0f);
             _camera.transform.position = new Vector3(0f, 0f, 0f) - _camera.transform.forward * DerbyConstants.CameraDistance;
             FitCamera();
 
@@ -202,21 +250,44 @@ namespace DerbyOfTheDamned
                 light = lightObject.AddComponent<Light>();
             }
             light.type = LightType.Directional;
-            light.transform.rotation = Quaternion.Euler(52f, -28f, 0f);
+            light.transform.rotation = Quaternion.Euler(48f, -30f, 0f);
             light.color = Color.white;
-            light.intensity = 1.2f;
-            light.shadows = LightShadows.None;
+            light.intensity = 1.25f;
+            light.shadows = LightShadows.Soft;
             light.enabled = true;
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.42f, 0.44f, 0.5f, 1f);
+            RenderSettings.ambientLight = new Color(0.4f, 0.42f, 0.48f, 1f);
         }
 
         private void FitCamera()
         {
             if (_camera == null) return;
             float aspect = Mathf.Max(0.5f, _camera.aspect);
-            _camera.orthographicSize = Mathf.Max(DerbyConstants.CameraMinOrthoSize, 23f / aspect);
+
+            // Project the rink plus officials lane onto the camera's right and up axes.
+            float halfX = DerbyTrack.L + DerbyConstants.OuterArcRadius + DerbyConstants.OfficialsLane;
+            float halfZ = DerbyConstants.OuterArcRadius + DerbyConstants.OfficialsLane;
+            Vector3 right = _camera.transform.right;
+            Vector3 up = _camera.transform.up;
+            float maxX = 0f;
+            float maxY = 0f;
+
+            for (int ix = -1; ix <= 1; ix += 2)
+            {
+                for (int iz = -1; iz <= 1; iz += 2)
+                {
+                    for (int iy = 0; iy < 2; iy++)
+                    {
+                        float y = iy == 0 ? -DerbyConstants.RinkLipHeight : 7.5f;
+                        Vector3 p = new Vector3(ix * halfX, y, iz * halfZ);
+                        maxX = Mathf.Max(maxX, Mathf.Abs(Vector3.Dot(p, right)));
+                        maxY = Mathf.Max(maxY, Mathf.Abs(Vector3.Dot(p, up)));
+                    }
+                }
+            }
+
+            _camera.orthographicSize = Mathf.Max(maxY, maxX / aspect) + DerbyConstants.CameraFitPadding;
         }
 
         private void BuildWorld()
@@ -224,37 +295,58 @@ namespace DerbyOfTheDamned
             GameObject world = new GameObject("DerbyWorld");
             _worldRoot = world.transform;
 
-            Material floorMaterial = DerbyVisuals.CreateMaterial("Floor", new Color(0.075f, 0.08f, 0.1f), false);
-            Material infieldMaterial = DerbyVisuals.CreateMaterial("Infield", new Color(0.17f, 0.19f, 0.25f), false);
-            Material trackMaterial = DerbyVisuals.CreateMaterial("Track", new Color(0.34f, 0.38f, 0.47f), false);
+            Material floorMaterial = DerbyVisuals.CreateMaterial("Floor", new Color(0.06f, 0.065f, 0.085f), false);
+            Material infieldMaterial = DerbyVisuals.CreateMaterial("Infield", new Color(0.13f, 0.15f, 0.21f), false);
+            Material trackMaterial = DerbyVisuals.CreateMaterial("Track", new Color(0.35f, 0.39f, 0.48f), false);
+            Material laneMaterial = DerbyVisuals.CreateMaterial("OfficialsLane", new Color(0.19f, 0.21f, 0.27f), false);
+            Material lipMaterial = DerbyVisuals.CreateMaterial("RinkLip", new Color(0.09f, 0.1f, 0.14f), false);
             Material boundaryMaterial = DerbyVisuals.CreateMaterial("BoundaryLine", new Color(0.88f, 0.9f, 0.95f), true);
             Material pivotLineMaterial = DerbyVisuals.CreateMaterial("PivotLine", new Color(0.95f, 0.96f, 1f), true);
             Material jammerLineMaterial = DerbyVisuals.CreateMaterial("JammerLine", new Color(1f, 0.82f, 0.25f), true);
 
+            // Floor slab under the raised rink platform. The platform lip and floor give
+            // the scene visible height in the isometric view.
+            float floorY = -DerbyConstants.RinkLipHeight;
             DerbyVisuals.CreatePrimitive(
                 PrimitiveType.Cube,
                 "Floor",
                 _worldRoot,
-                new Vector3(0f, -0.1f, 0f),
-                new Vector3(80f, 0.12f, 60f),
+                new Vector3(0f, floorY - 0.5f, 0f),
+                new Vector3(240f, 1f, 180f),
                 floorMaterial);
+
+            const int segments = 192;
+            float outerLateral = DerbyConstants.TrackHalfWidth + DerbyConstants.OfficialsLane;
 
             GameObject trackObject = new GameObject("TrackRing");
             trackObject.transform.SetParent(_worldRoot, false);
             MeshFilter trackFilter = trackObject.AddComponent<MeshFilter>();
-            trackFilter.sharedMesh = DerbyVisuals.CreateTrackRingMesh(_track, 0f, 160);
+            trackFilter.sharedMesh = DerbyVisuals.CreateTrackRingMesh(_track, 0f, segments);
             trackObject.AddComponent<MeshRenderer>().sharedMaterial = trackMaterial;
+
+            GameObject laneObject = new GameObject("OfficialsLane");
+            laneObject.transform.SetParent(_worldRoot, false);
+            MeshFilter laneFilter = laneObject.AddComponent<MeshFilter>();
+            laneFilter.sharedMesh = DerbyVisuals.CreateTrackBandMesh(_track, DerbyConstants.TrackHalfWidth, outerLateral, -0.01f, segments, "OfficialsLane");
+            laneObject.AddComponent<MeshRenderer>().sharedMaterial = laneMaterial;
 
             GameObject infieldObject = new GameObject("Infield");
             infieldObject.transform.SetParent(_worldRoot, false);
             MeshFilter infieldFilter = infieldObject.AddComponent<MeshFilter>();
-            infieldFilter.sharedMesh = DerbyVisuals.CreateInfieldMesh(_track, -0.02f, 160);
+            infieldFilter.sharedMesh = DerbyVisuals.CreateInfieldMesh(_track, 0f, segments);
             infieldObject.AddComponent<MeshRenderer>().sharedMaterial = infieldMaterial;
 
+            GameObject lipObject = new GameObject("RinkLip");
+            lipObject.transform.SetParent(_worldRoot, false);
+            MeshFilter lipFilter = lipObject.AddComponent<MeshFilter>();
+            lipFilter.sharedMesh = DerbyVisuals.CreateTrackWallMesh(_track, outerLateral, 0f, floorY, segments, "RinkLip");
+            lipObject.AddComponent<MeshRenderer>().sharedMaterial = lipMaterial;
+
             BuildBoundaryLine("OuterBoundary", DerbyConstants.TrackHalfWidth, boundaryMaterial);
+            BuildBoundaryLine("OfficialsLaneEdge", outerLateral, boundaryMaterial);
             BuildBoundaryLine("InnerBoundary", -DerbyConstants.TrackHalfWidth, boundaryMaterial);
-            BuildAcrossTrackLine("PivotStartLine", 0f, pivotLineMaterial, 0.16f);
-            BuildAcrossTrackLine("JammerStartLine", _track.Length - DerbyConstants.JammerLineBehindPivot, jammerLineMaterial, 0.13f);
+            BuildAcrossTrackLine("PivotStartLine", 0f, pivotLineMaterial, 0.4f);
+            BuildAcrossTrackLine("JammerStartLine", _track.Length - DerbyConstants.JammerLineBehindPivot, jammerLineMaterial, 0.35f);
 
             Material lineGold = DerbyVisuals.CreateMaterial("PlayLink", new Color(1f, 0.86f, 0.3f), true);
             Material lineGhastly = DerbyVisuals.CreateMaterial("WhipLinkGhastly", DerbyConstants.GhastlyColor, true);
@@ -264,8 +356,8 @@ namespace DerbyOfTheDamned
             _whipLines = new LineRenderer[2];
             for (int t = 0; t < 2; t++)
             {
-                _wallLines[t] = DerbyVisuals.CreateLine("WallLink_" + t, _worldRoot, lineGold, 0.07f, false, 2);
-                _whipLines[t] = DerbyVisuals.CreateLine("WhipLink_" + t, _worldRoot, t == 0 ? lineGhastly : lineCryptids, 0.09f, false, 2);
+                _wallLines[t] = DerbyVisuals.CreateLine("WallLink_" + t, _worldRoot, lineGold, 0.2f, false, 2);
+                _whipLines[t] = DerbyVisuals.CreateLine("WhipLink_" + t, _worldRoot, t == 0 ? lineGhastly : lineCryptids, 0.25f, false, 2);
                 _wallLines[t].enabled = false;
                 _whipLines[t].enabled = false;
             }
@@ -273,13 +365,13 @@ namespace DerbyOfTheDamned
 
         private void BuildBoundaryLine(string name, float lateral, Material material)
         {
-            const int samples = 160;
-            LineRenderer line = DerbyVisuals.CreateLine(name, _worldRoot, material, 0.14f, true, samples);
+            const int samples = 192;
+            LineRenderer line = DerbyVisuals.CreateLine(name, _worldRoot, material, 0.35f, true, samples);
             for (int i = 0; i < samples; i++)
             {
                 float s = _track.Length * i / samples;
                 Vector3 p = _track.PositionAt(s, lateral);
-                line.SetPosition(i, new Vector3(p.x, 0.022f, p.z));
+                line.SetPosition(i, new Vector3(p.x, 0.03f, p.z));
             }
         }
 
@@ -288,8 +380,8 @@ namespace DerbyOfTheDamned
             LineRenderer line = DerbyVisuals.CreateLine(name, _worldRoot, material, width, false, 2);
             Vector3 a = _track.PositionAt(unwrappedS, -DerbyConstants.TrackHalfWidth);
             Vector3 b = _track.PositionAt(unwrappedS, DerbyConstants.TrackHalfWidth);
-            line.SetPosition(0, new Vector3(a.x, 0.026f, a.z));
-            line.SetPosition(1, new Vector3(b.x, 0.026f, b.z));
+            line.SetPosition(0, new Vector3(a.x, 0.04f, a.z));
+            line.SetPosition(1, new Vector3(b.x, 0.04f, b.z));
         }
 
         private void CreateSkaters()
@@ -464,6 +556,12 @@ namespace DerbyOfTheDamned
         // ---------- Frame update ----------
         private void Update()
         {
+            if (_tutorialOpen)
+            {
+                if (Time.timeScale != 0f) Time.timeScale = 0f;
+                return;
+            }
+
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt <= 0f) return;
 
@@ -564,8 +662,15 @@ namespace DerbyOfTheDamned
             bool left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
             bool right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
 
-            input.Throttle = (up ? 1f : 0f) - (down ? 1f : 0f);
-            input.Steer = (right ? 1f : 0f) - (left ? 1f : 0f);
+            float horizontal = (right ? 1f : 0f) - (left ? 1f : 0f);
+            float vertical = (up ? 1f : 0f) - (down ? 1f : 0f);
+
+            // Camera-relative: the skater moves toward screen up / screen right no matter
+            // what the camera angle is. Screen up is the camera's up axis flattened on the rink.
+            input.DirectMove = true;
+            input.MoveDirection = DerbyControls.CameraRelativeDirection(_camera.transform.rotation, horizontal, vertical);
+            input.Throttle = vertical;
+            input.Steer = horizontal;
             input.DashPressed = Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
             input.BlockPressed = Input.GetKeyDown(KeyCode.Space);
             input.AllowReverse = false;
@@ -728,13 +833,13 @@ namespace DerbyOfTheDamned
             pushDirection.Normalize();
 
             bool targetIsJammer = best.Role == SkaterRole.Jammer;
-            float strengthScale = Mathf.Clamp(0.9f + Mathf.Max(0f, blocker.Speed) * 0.035f, 0.9f, 1.2f);
+            float strengthScale = Mathf.Clamp(0.9f + Mathf.Max(0f, blocker.Speed) * 0.016f, 0.9f, 1.2f);
             float impulse = (targetIsJammer ? DerbyConstants.BlockImpulseJammer : DerbyConstants.BlockImpulseOther) * strengthScale;
 
             best.ReceiveBlock(
                 pushDirection * impulse,
                 targetIsJammer ? DerbyConstants.BlockSlowJammer : DerbyConstants.BlockSlowOther);
-            blocker.AddImpulse(-pushDirection * 0.45f);
+            blocker.AddImpulse(-pushDirection * 1.0f);
         }
 
         private void ResolveCollisions()
@@ -779,7 +884,7 @@ namespace DerbyOfTheDamned
                                     float alongNormal = Vector3.Dot(relativeVelocity, normal);
                                     if (alongNormal < 0f)
                                     {
-                                        float bump = -alongNormal * 0.45f + 0.15f;
+                                        float bump = -alongNormal * 0.45f + 0.33f;
                                         a.AddImpulse(-normal * bump);
                                         b.AddImpulse(normal * bump);
                                     }
@@ -812,10 +917,10 @@ namespace DerbyOfTheDamned
                     // A physical pass happens every time relative progress crosses a
                     // multiple of one track length: rel = 0 on the first pass, then
                     // rel = trackLength on the next lap, and so on. Tier is that lap count.
-                    int previousTier = Mathf.FloorToInt(previous / _track.Length);
-                    int tier = Mathf.FloorToInt(relative / _track.Length);
+                    int previousTier = DerbyScoring.PassTier(previous, _track.Length);
+                    int tier = DerbyScoring.PassTier(relative, _track.Length);
 
-                    if (tier > previousTier)
+                    if (DerbyScoring.IsPassEvent(previousTier, tier))
                     {
                         // The jammer just passed this opponent.
                         if (tracker.Trip == 0)
@@ -852,7 +957,7 @@ namespace DerbyOfTheDamned
                             }
                         }
                     }
-                    else if (tier < previousTier)
+                    else if (DerbyScoring.IsLossEvent(previousTier, tier))
                     {
                         // The opponent got back ahead. On the initial trip that blocker
                         // must be passed cleanly again. On a scoring trip the point
@@ -1098,7 +1203,7 @@ namespace DerbyOfTheDamned
                 if (team == PlayerTeam && mate == ControlledSkater) continue;
 
                 float ahead = DerbyTrack.WrapDelta(mate.UnwrappedS - opposingJammer.UnwrappedS, _track.Length);
-                if (ahead < 0.4f || ahead > 9f) continue;
+                if (ahead < 0.9f || ahead > 19.8f) continue;
 
                 // Prefer a blocker who is both close ahead and in a similar lane, so the
                 // short backward charge has a good chance to meet the jammer.
@@ -1198,7 +1303,7 @@ namespace DerbyOfTheDamned
                 DerbyConstants.WhipMaxMultiplier,
                 DerbyConstants.WhipBoostSeconds,
                 forward * DerbyConstants.WhipImpulse);
-            whipper.AddImpulse(-forward * 1.0f);
+            whipper.AddImpulse(-forward * 2.2f);
 
             AddBanner(DerbyConstants.TeamName(team).ToUpper() + " WHIP!", DerbyConstants.TeamColor(team));
         }
@@ -1232,7 +1337,7 @@ namespace DerbyOfTheDamned
                 pushDirection * DerbyConstants.WaterfallImpulse,
                 DerbyConstants.WaterfallSlowFactor);
             blocker.ScaleSpeed(0.25f);
-            blocker.AddImpulse(-pushDirection * 0.9f);
+            blocker.AddImpulse(-pushDirection * 2.0f);
 
             AddBanner(DerbyConstants.TeamName(team).ToUpper() + " WATERFALL!", DerbyConstants.TeamColor(team));
         }
@@ -1259,13 +1364,13 @@ namespace DerbyOfTheDamned
             if (opposingJammer == null) return;
 
             // Waterfall: a Cryptids blocker is just in front of the player's jammer.
-            if (opposingJammer.Speed > 2.0f)
+            if (opposingJammer.Speed > 4.4f)
             {
                 Skater waterfall = FindWaterfallBlocker(team, opposingJammer);
                 if (waterfall != null)
                 {
                     float ahead = DerbyTrack.WrapDelta(waterfall.UnwrappedS - opposingJammer.UnwrappedS, _track.Length);
-                    if (ahead >= 0.4f && ahead <= 5.0f)
+                    if (ahead >= 0.9f && ahead <= 11f)
                     {
                         if (TryStartPlay(team, PlayType.Waterfall)) return;
                     }
@@ -1279,7 +1384,7 @@ namespace DerbyOfTheDamned
                 if (whipper != null)
                 {
                     float distance = Vector3.Distance(ownJammer.GroundPosition, whipper.GroundPosition);
-                    if (distance <= 5.5f && ownJammer.Speed > 1.5f)
+                    if (distance <= 12.1f && ownJammer.Speed > 3.3f)
                     {
                         if (TryStartPlay(team, PlayType.Whip)) return;
                     }
@@ -1287,7 +1392,7 @@ namespace DerbyOfTheDamned
             }
 
             // Wall: the basic defensive play, available almost any time.
-            if (opposingJammer.Speed > 2.5f)
+            if (opposingJammer.Speed > 5.5f)
             {
                 TryStartPlay(team, PlayType.Wall);
             }
@@ -1307,8 +1412,8 @@ namespace DerbyOfTheDamned
                 _wallLines[t].enabled = showWall;
                 if (showWall)
                 {
-                    _wallLines[t].SetPosition(0, state.WallA.GroundPosition + Vector3.up * 1.35f);
-                    _wallLines[t].SetPosition(1, state.WallB.GroundPosition + Vector3.up * 1.35f);
+                    _wallLines[t].SetPosition(0, state.WallA.GroundPosition + Vector3.up * 3.2f);
+                    _wallLines[t].SetPosition(1, state.WallB.GroundPosition + Vector3.up * 3.2f);
                 }
 
                 Skater jammer = GetJammer(team);
@@ -1317,13 +1422,13 @@ namespace DerbyOfTheDamned
                 {
                     float tetherDistance = Vector3.Distance(state.WhipBlocker.GroundPosition, jammer.GroundPosition);
                     // Only draw the link when the blocker is close enough for the sling to read.
-                    showWhip = tetherDistance <= 10f;
+                    showWhip = tetherDistance <= 22f;
                 }
                 _whipLines[t].enabled = showWhip;
                 if (showWhip)
                 {
-                    _whipLines[t].SetPosition(0, state.WhipBlocker.GroundPosition + Vector3.up * 1.3f);
-                    _whipLines[t].SetPosition(1, jammer.GroundPosition + Vector3.up * 1.3f);
+                    _whipLines[t].SetPosition(0, state.WhipBlocker.GroundPosition + Vector3.up * 3.1f);
+                    _whipLines[t].SetPosition(1, jammer.GroundPosition + Vector3.up * 3.1f);
                 }
             }
         }

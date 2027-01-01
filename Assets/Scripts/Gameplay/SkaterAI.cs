@@ -6,12 +6,14 @@ namespace DerbyOfTheDamned
     /// Stateless AI that produces the same SkaterInput the player produces.
     /// Jammers pick a gap, blockers and the pivot form a wall, and assigned
     /// play tasks (Wall, Whip, Waterfall) override the normal role.
+    /// All distances are in feet (WFTDA flat track scale).
     /// </summary>
     public static class SkaterAI
     {
-        private static readonly float[] JammerLanes = { -1.6f, -0.85f, 0f, 0.85f, 1.6f };
-        private static readonly float[] WallLaneOffsets = { -1.35f, -0.45f, 0.45f, 1.35f };
-        private static readonly float[] DefenseLanes = { -1.6f, -0.95f, -0.3f, 0.35f };
+        // Lanes across the 14 ft skating lane (lateral: negative = inside, positive = outside).
+        private static readonly float[] JammerLanes = { -4.2f, -2.1f, 0f, 2.1f, 4.2f };
+        private static readonly float[] WallLaneOffsets = { -3.2f, -1.1f, 1.1f, 3.2f };
+        private static readonly float[] DefenseLanes = { -4.2f, -2.4f, -0.7f, 0.9f };
 
         public static SkaterInput Think(DerbyGame game, DerbyTrack track, Skater skater)
         {
@@ -64,22 +66,22 @@ namespace DerbyOfTheDamned
 
             SkaterInput input = new SkaterInput();
 
-            if (ds < -0.25f)
+            if (ds < -0.55f)
             {
                 input.Throttle = -1f;
-                float desired = tangent + Mathf.Clamp(lateralDiff * 18f, -26f, 26f);
+                float desired = tangent + Mathf.Clamp(lateralDiff * 8f, -26f, 26f);
                 input.Steer = Mathf.Clamp(Mathf.DeltaAngle(skater.HeadingDeg, desired) / 32f, -1f, 1f);
             }
             else
             {
-                float desiredOffset = Mathf.Atan2(lateralDiff, Mathf.Max(ds, 0.4f)) * Mathf.Rad2Deg;
+                float desiredOffset = Mathf.Atan2(lateralDiff, Mathf.Max(ds, 0.9f)) * Mathf.Rad2Deg;
                 desiredOffset = Mathf.Clamp(desiredOffset, -65f, 65f);
                 float desired = tangent + desiredOffset;
                 input.Steer = Mathf.Clamp(Mathf.DeltaAngle(skater.HeadingDeg, desired) / 32f, -1f, 1f);
-                input.Throttle = ds > 0.25f ? 1f : (skater.Speed < 2.5f ? 1f : -0.35f);
+                input.Throttle = ds > 0.55f ? 1f : (skater.Speed < 5.5f ? 1f : -0.35f);
             }
 
-            if (allowDash && ds > dashMinDs && skater.DashCooldown <= 0f && !skater.IsBoosted && Mathf.Abs(lateralDiff) < 1.2f)
+            if (allowDash && ds > dashMinDs && skater.DashCooldown <= 0f && !skater.IsBoosted && Mathf.Abs(lateralDiff) < 2.6f)
             {
                 input.DashPressed = true;
             }
@@ -104,17 +106,17 @@ namespace DerbyOfTheDamned
                     Skater blocker = game.GetSkater(opposingTeam, slot);
                     if (blocker == null) continue;
                     float ds = blocker.UnwrappedS - skater.UnwrappedS;
-                    if (ds < -0.4f || ds > 5.5f) continue;
+                    if (ds < -0.9f || ds > 12f) continue;
 
                     float lateralGap = Mathf.Abs(blocker.Lateral - lane);
-                    if (lateralGap < 0.85f)
+                    if (lateralGap < 1.9f)
                     {
-                        danger += (1f - Mathf.Clamp01(ds / 5.5f)) * (1f - lateralGap / 1.0f) + 0.35f;
+                        danger += (1f - Mathf.Clamp01(ds / 12f)) * (1f - lateralGap / 2.2f) + 0.35f;
                     }
                 }
 
                 // Prefer the inside line a little, and do not change lanes for small gains.
-                float cost = danger - lane * 0.03f + Mathf.Abs(lane - skater.Lateral) * 0.12f;
+                float cost = danger - lane * 0.014f + Mathf.Abs(lane - skater.Lateral) * 0.055f;
                 if (cost < bestCost)
                 {
                     bestCost = cost;
@@ -122,7 +124,7 @@ namespace DerbyOfTheDamned
                 }
             }
 
-            float steerOffset = Mathf.Atan2(bestLane - skater.Lateral, 1.6f) * Mathf.Rad2Deg;
+            float steerOffset = Mathf.Atan2(bestLane - skater.Lateral, 3.5f) * Mathf.Rad2Deg;
             steerOffset = Mathf.Clamp(steerOffset, -55f, 55f);
             SkaterInput input = BuildSteer(skater, tangent + steerOffset, 1f);
 
@@ -133,14 +135,14 @@ namespace DerbyOfTheDamned
                 Skater blocker = game.GetSkater(opposingTeam, slot);
                 if (blocker == null) continue;
                 float ds = blocker.UnwrappedS - skater.UnwrappedS;
-                if (ds > 0.2f && ds < 3.4f && Mathf.Abs(blocker.Lateral - skater.Lateral) < 0.95f)
+                if (ds > 0.45f && ds < 7.5f && Mathf.Abs(blocker.Lateral - skater.Lateral) < 2.1f)
                 {
                     blockerClose = true;
                     break;
                 }
             }
 
-            if (blockerClose && skater.Speed > 3f && skater.DashCooldown <= 0f && !skater.IsBoosted)
+            if (blockerClose && skater.Speed > 6.5f && skater.DashCooldown <= 0f && !skater.IsBoosted)
             {
                 input.DashPressed = true;
             }
@@ -158,24 +160,24 @@ namespace DerbyOfTheDamned
             {
                 // Out of the engagement zone: rejoin the pack instead of chasing the play.
                 float lane = Mathf.Clamp(WallLaneOffsets[skater.FormationSlot], -LateralLimit, LateralLimit);
-                input = SeekTrackPoint(track, skater, game.PackCenterUnwrapped, lane, 3.0f, true);
+                input = SeekTrackPoint(track, skater, game.PackCenterUnwrapped, lane, 6.6f, true);
             }
             else if (opposingJammer != null)
             {
                 // Defensive wall: four blockers and the pivot line up across the inside
-                // lanes about two metres in front of the opposing jammer. The outside
+                // lanes about 4.5 ft in front of the opposing jammer. The outside
                 // line stays open, so a jammer who reads the wall can skate around it.
                 float lane = Mathf.Clamp(DefenseLanes[skater.FormationSlot], -LateralLimit, LateralLimit);
-                float rowOffset = (skater.FormationSlot == 0 || skater.FormationSlot == 3) ? 0.35f : 0f;
-                float targetS = opposingJammer.UnwrappedS + 2.0f + rowOffset;
+                float rowOffset = (skater.FormationSlot == 0 || skater.FormationSlot == 3) ? 0.8f : 0f;
+                float targetS = opposingJammer.UnwrappedS + 4.4f + rowOffset;
                 // Hold the wall at cruising speed. Do not chase a jammer who has broken
                 // through; that lets a fast jammer lap the pack and score.
-                input = SeekTrackPoint(track, skater, targetS, lane, 3.2f, false);
+                input = SeekTrackPoint(track, skater, targetS, lane, 7.0f, false);
             }
             else
             {
                 float lane = Mathf.Clamp(DefenseLanes[skater.FormationSlot], -LateralLimit, LateralLimit);
-                input = SeekTrackPoint(track, skater, skater.UnwrappedS + 2f, lane, 3.2f, false);
+                input = SeekTrackPoint(track, skater, skater.UnwrappedS + 4.4f, lane, 7.0f, false);
             }
 
             AddBlockIfPossible(game, skater, ref input);
@@ -198,7 +200,7 @@ namespace DerbyOfTheDamned
                 LateralLimit);
             float targetS = opposingJammer.UnwrappedS + DerbyConstants.WallLead;
 
-            SkaterInput input = SeekTrackPoint(track, skater, targetS, lane, 3.2f, true);
+            SkaterInput input = SeekTrackPoint(track, skater, targetS, lane, 7.0f, true);
             AddBlockIfPossible(game, skater, ref input);
             return input;
         }
@@ -212,7 +214,7 @@ namespace DerbyOfTheDamned
             // backward, steering toward the jammer's lane needs the opposite lean.
             float lateralDiff = opposingJammer.Lateral - skater.Lateral;
             float tangent = track.TangentHeadingAt(skater.TrackS);
-            float desired = tangent - Mathf.Clamp(lateralDiff / 0.9f, -1f, 1f) * 34f;
+            float desired = tangent - Mathf.Clamp(lateralDiff / 2.0f, -1f, 1f) * 34f;
 
             SkaterInput input = new SkaterInput();
             input.Throttle = -1f;

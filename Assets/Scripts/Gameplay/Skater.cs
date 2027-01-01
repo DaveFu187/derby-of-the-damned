@@ -5,6 +5,8 @@ namespace DerbyOfTheDamned
     /// <summary>
     /// One skater on the track. Movement is a simple planar model with a scalar speed,
     /// a heading and a short-lived impulse velocity for bumps and pushes.
+    /// The AI drives with throttle + steer. The player drives with DirectMove, which
+    /// uses a camera-relative world direction so the skater goes where the keys point.
     /// </summary>
     public sealed class Skater : MonoBehaviour
     {
@@ -12,6 +14,8 @@ namespace DerbyOfTheDamned
         private DerbyTrack _track;
         private Camera _billboardCamera;
         private Transform _markerRoot;
+        private Transform _bodyRoot;
+        private Transform _spriteBillboard;
         private GameObject _selectionRing;
 
         private float _speedBoostTimer;
@@ -22,6 +26,9 @@ namespace DerbyOfTheDamned
         private float _trackS;
         private float _lateral;
         private float _headingDeg;
+
+        /// <summary>Render switch for the art pass: false = graybox capsule, true = flat sprite quad that always faces the camera.</summary>
+        public bool UseSpriteBillboard;
 
         public TeamId Team { get; private set; }
         public SkaterRole Role { get; private set; }
@@ -95,6 +102,7 @@ namespace DerbyOfTheDamned
             FormationSlot = formationSlot;
 
             BuildVisuals();
+            ApplyRenderMode();
         }
 
         private void BuildVisuals()
@@ -111,40 +119,58 @@ namespace DerbyOfTheDamned
                 true);
             Material ringMaterial = DerbyVisuals.CreateMaterial("SelectionRing", DerbyConstants.SelectionColor, true);
 
-            float bodyWidth = Role == SkaterRole.Jammer ? 0.68f : 0.76f;
-            float bodyHeight = Role == SkaterRole.Jammer ? 0.90f : 0.86f;
+            // Graybox body. All capsule parts live under BodyRoot so the art pass can
+            // swap the whole body for a billboard sprite quad with one switch.
+            GameObject body = new GameObject("BodyRoot");
+            body.transform.SetParent(transform, false);
+            _bodyRoot = body.transform;
 
-            // Capsule body, standing on the ground at local Y = 0.
+            float bodyWidth = Role == SkaterRole.Jammer ? 1.5f : 1.7f;
+            float bodyHeight = Role == SkaterRole.Jammer ? 2.7f : 2.5f; // capsule is 2 units tall, so this is half height
+
+            // Capsule body, standing on the ground at local Y = 0 (about 5 ft tall).
             DerbyVisuals.CreatePrimitive(
                 PrimitiveType.Capsule,
                 "Body",
-                transform,
+                _bodyRoot,
                 new Vector3(0f, bodyHeight, 0f),
                 new Vector3(bodyWidth, bodyHeight, bodyWidth),
                 bodyMaterial);
 
-            // Dark base band gives the flat capsule some shape.
+            // Dark base band gives the capsule some shape.
             DerbyVisuals.CreatePrimitive(
                 PrimitiveType.Cylinder,
                 "BaseBand",
-                transform,
-                new Vector3(0f, 0.14f, 0f),
-                new Vector3(bodyWidth * 0.92f, 0.14f, bodyWidth * 0.92f),
+                _bodyRoot,
+                new Vector3(0f, 0.35f, 0f),
+                new Vector3(bodyWidth * 0.92f, 0.35f, bodyWidth * 0.92f),
                 accentMaterial);
 
             // Small face block shows which way the skater is facing (+Z local).
             DerbyVisuals.CreatePrimitive(
                 PrimitiveType.Cube,
                 "Face",
-                transform,
-                new Vector3(0f, bodyHeight * 1.42f, 0.30f),
-                new Vector3(0.28f, 0.12f, 0.16f),
+                _bodyRoot,
+                new Vector3(0f, bodyHeight * 1.42f, 0.72f),
+                new Vector3(0.62f, 0.28f, 0.34f),
                 accentMaterial);
+
+            // Reserved sprite billboard quad: a flat quad that always faces the camera.
+            // Disabled in the graybox slice; set UseSpriteBillboard = true to use it.
+            GameObject billboard = DerbyVisuals.CreatePrimitive(
+                PrimitiveType.Quad,
+                "SpriteBillboard",
+                transform,
+                new Vector3(0f, 2.9f, 0f),
+                new Vector3(3.6f, 5.6f, 1f),
+                bodyMaterial);
+            _spriteBillboard = billboard.transform;
+            _spriteBillboard.gameObject.SetActive(false);
 
             // Overhead role marker, billboarded to the camera.
             GameObject marker = new GameObject("Marker_" + Role);
             marker.transform.SetParent(transform, false);
-            marker.transform.localPosition = new Vector3(0f, 2.45f, 0f);
+            marker.transform.localPosition = new Vector3(0f, 7.0f, 0f);
             _markerRoot = marker.transform;
 
             if (Role == SkaterRole.Jammer)
@@ -155,7 +181,7 @@ namespace DerbyOfTheDamned
                 filter.sharedMesh = DerbyVisuals.CreateStarMesh();
                 MeshRenderer renderer = star.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = markerMaterial;
-                star.transform.localScale = new Vector3(0.95f, 0.95f, 0.95f);
+                star.transform.localScale = new Vector3(2.2f, 2.2f, 2.2f);
             }
             else if (Role == SkaterRole.Pivot)
             {
@@ -163,15 +189,15 @@ namespace DerbyOfTheDamned
                     PrimitiveType.Cube,
                     "StripeLeft",
                     marker.transform,
-                    new Vector3(-0.16f, 0f, 0f),
-                    new Vector3(0.14f, 0.58f, 0.07f),
+                    new Vector3(-0.38f, 0f, 0f),
+                    new Vector3(0.34f, 1.4f, 0.16f),
                     markerMaterial);
                 DerbyVisuals.CreatePrimitive(
                     PrimitiveType.Cube,
                     "StripeRight",
                     marker.transform,
-                    new Vector3(0.16f, 0f, 0f),
-                    new Vector3(0.14f, 0.58f, 0.07f),
+                    new Vector3(0.38f, 0f, 0f),
+                    new Vector3(0.34f, 1.4f, 0.16f),
                     markerMaterial);
             }
 
@@ -180,11 +206,29 @@ namespace DerbyOfTheDamned
                 PrimitiveType.Cylinder,
                 "SelectionRing",
                 transform,
-                new Vector3(0f, 0.045f, 0f),
-                new Vector3(1.45f, 0.015f, 1.45f),
+                new Vector3(0f, 0.12f, 0f),
+                new Vector3(3.4f, 0.03f, 3.4f),
                 ringMaterial);
             _selectionRing = ring;
             _selectionRing.SetActive(false);
+        }
+
+        /// <summary>Switches between the graybox capsule body and the sprite billboard quad.</summary>
+        public void SetSpriteBillboard(bool useBillboard)
+        {
+            UseSpriteBillboard = useBillboard;
+            ApplyRenderMode();
+        }
+
+        private void ApplyRenderMode()
+        {
+            if (_bodyRoot != null) _bodyRoot.gameObject.SetActive(!UseSpriteBillboard);
+            if (_spriteBillboard != null) _spriteBillboard.gameObject.SetActive(UseSpriteBillboard);
+        }
+
+        public bool IsSpriteBillboardActive
+        {
+            get { return _spriteBillboard != null && _spriteBillboard.gameObject.activeSelf; }
         }
 
         public void SetSelected(bool selected)
@@ -228,6 +272,63 @@ namespace DerbyOfTheDamned
             if (_speedBoostTimer > 0f) _speedBoostTimer = Mathf.Max(0f, _speedBoostTimer - dt);
 
             float maxSpeed = BaseMaxSpeed * boostMultiplier;
+
+            if (input.DirectMove)
+            {
+                TickDirect(dt, input, maxSpeed, boostMultiplier);
+            }
+            else
+            {
+                TickSteer(dt, input, maxSpeed, boostMultiplier);
+            }
+
+            if (input.BlockPressed) _game.TryBlock(this);
+
+            Vector3 velocity = Forward * Speed + ImpulseVelocity;
+            MoveToRawPosition(transform.position + velocity * dt);
+            ImpulseVelocity *= Mathf.Exp(-DerbyConstants.ImpulseDecay * dt);
+            if (ImpulseVelocity.sqrMagnitude < 0.0004f) ImpulseVelocity = Vector3.zero;
+
+            transform.rotation = Quaternion.Euler(0f, _headingDeg, 0f);
+        }
+
+        /// <summary>Player control: face and move along the camera-relative world direction.</summary>
+        private void TickDirect(float dt, SkaterInput input, float maxSpeed, float boostMultiplier)
+        {
+            Vector3 direction = input.MoveDirection;
+            direction.y = 0f;
+
+            if (direction.sqrMagnitude > 0.0001f)
+            {
+                direction.Normalize();
+                _headingDeg = DerbyTrack.HeadingDegrees(direction);
+                Speed = Mathf.MoveTowards(Speed, maxSpeed, DerbyConstants.Acceleration * dt);
+            }
+            else
+            {
+                Speed = Mathf.MoveTowards(Speed, 0f, DerbyConstants.CoastDeceleration * dt);
+            }
+
+            // Ease back down after a boost ends.
+            if (Speed > maxSpeed)
+            {
+                Speed = Mathf.MoveTowards(Speed, maxSpeed, DerbyConstants.BrakeDeceleration * 0.55f * dt);
+            }
+
+            if (input.DashPressed && _dashCooldown <= 0f)
+            {
+                float dashCapMultiplier = Mathf.Max(DerbyConstants.DashMaxMultiplier, boostMultiplier);
+                float dashMax = BaseMaxSpeed * dashCapMultiplier;
+                ApplySpeedBoost(DerbyConstants.DashMaxMultiplier, DerbyConstants.DashDuration);
+                Speed = Mathf.Min(dashMax, Mathf.Max(Speed, 0f) + DerbyConstants.DashSpeedBoost);
+                ImpulseVelocity += Forward * DerbyConstants.DashImpulse;
+                _dashCooldown = DerbyConstants.DashCooldown;
+            }
+        }
+
+        /// <summary>AI control: throttle along the facing direction and steer the heading.</summary>
+        private void TickSteer(float dt, SkaterInput input, float maxSpeed, float boostMultiplier)
+        {
             float throttle = Mathf.Clamp(input.Throttle, -1f, 1f);
             float speedRatio = Mathf.Clamp01(Mathf.Abs(Speed) / BaseMaxSpeed);
 
@@ -291,22 +392,20 @@ namespace DerbyOfTheDamned
                 ImpulseVelocity += Forward * DerbyConstants.DashImpulse;
                 _dashCooldown = DerbyConstants.DashCooldown;
             }
-
-            if (input.BlockPressed) _game.TryBlock(this);
-
-            Vector3 velocity = Forward * Speed + ImpulseVelocity;
-            MoveToRawPosition(transform.position + velocity * dt);
-            ImpulseVelocity *= Mathf.Exp(-DerbyConstants.ImpulseDecay * dt);
-            if (ImpulseVelocity.sqrMagnitude < 0.0004f) ImpulseVelocity = Vector3.zero;
-
-            transform.rotation = Quaternion.Euler(0f, _headingDeg, 0f);
         }
 
         private void LateUpdate()
         {
-            if (_markerRoot != null && _billboardCamera != null)
+            if (_billboardCamera == null) return;
+
+            // Screen-aligned markers and the sprite-billboard quad always face the camera.
+            if (_markerRoot != null)
             {
                 _markerRoot.rotation = _billboardCamera.transform.rotation;
+            }
+            if (_spriteBillboard != null && _spriteBillboard.gameObject.activeSelf)
+            {
+                _spriteBillboard.rotation = _billboardCamera.transform.rotation;
             }
         }
 

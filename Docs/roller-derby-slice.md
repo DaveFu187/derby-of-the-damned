@@ -375,3 +375,27 @@ active or cooling down.
 10. **Gimmick team identity.** In the spirit of _Baseball Stars_, give each monster
     team one signature rule-bending play or stat bias, while keeping the base
     flat-track rules shared.
+
+## Pass 2 update
+
+- Track rescaled to WFTDA flat track proportions in feet (1 unit = 1 ft): 35 ft
+  straights, 12.5 ft inner radius, 26.5 ft outer radius, 14 ft lane, 10 ft
+  officials lane, jammer line 30 ft behind the pivot line. Centerline length is
+  about 192.5 ft (inside perimeter about 148.5 ft).
+- Player movement is camera-relative: `DerbyControls.CameraRelativeDirection`
+  builds the move vector from the camera's up and right axes flattened on the
+  rink. The controlled skater uses direct movement (`SkaterInput.DirectMove`)
+  and faces the pushed direction. AI skaters keep throttle + steer.
+- Camera is orthographic isometric: yaw 45, pitch 35, fit to the rink plus
+  officials lane by projecting its bounds onto the camera axes.
+- Rink visuals gained height: raised platform, 2.5 ft outer lip wall, officials
+  lane band, floor slab, directional light shadows. Skaters keep graybox capsules
+  and carry a disabled `SpriteBillboard` quad for the future sprite pass.
+- Tutorial overlay: 6 steps (oval, roles, scoring, Lead Jammer, controls, plays)
+  with diagrams. Pauses the game (`Time.timeScale = 0`), opens on first Play,
+  opens from the HUD `TUTORIAL` button or `T` key, can be skipped, and saves the
+  `DerbyTutorialSeen` PlayerPrefs flag.
+- Scoring tier math moved to `DerbyScoring` so it can be checked headlessly.
+- `Assets/Editor/DerbySliceChecks.cs` runs 360 checks (track dimensions,
+  projection, start positions, camera-relative math, scoring math, camera fit,
+  tutorial content) from `Derby > Run Slice Checks` or Unity batch mode.

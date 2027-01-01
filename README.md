@@ -7,6 +7,12 @@ The look is graybox: capsule skaters, team colors, and big overhead role markers
 Everything in the scene is built at runtime from C#. No prefabs, art, fonts, audio,
 extra packages or hand-written scene file are needed to play.
 
+The rink uses WFTDA flat track proportions in **feet (1 world unit = 1 foot)**:
+35 ft straights, inside arc radius 12.5 ft, outside arc radius 26.5 ft, a 14 ft
+skating lane, a 10 ft officials lane, and the jammer line 30 ft behind the pivot
+line. The camera is a true orthographic isometric view (yaw 45, pitch 35) that
+fits the whole rink. Player movement is camera-relative.
+
 > **Important:** Unity Editor was not available in the environment where this slice
 > was built. The C# compiled against a Unity API stand-in and passed a headless
 > simulation, but **Play mode in the real Unity Editor was not tested**. See
@@ -51,9 +57,7 @@ or **Both**. This slice uses `Input.GetKey`, not the new Input System package.
 
 | Action | Keys |
 | --- | --- |
-| Accelerate | `W` or `Up Arrow` |
-| Brake | `S` or `Down Arrow` |
-| Steer | `A` / `D` or `Left Arrow` / `Right Arrow` |
+| Move (camera-relative: up = screen top, right = screen right) | `W A S D` or arrow keys |
 | Juke dash (short speed burst) | `Left Shift` or `Right Shift` |
 | Block / tackle (pivot and blockers only, near the pack) | `Space` |
 | Switch controlled skater (cycles all five) | `Tab` |
@@ -88,9 +92,17 @@ Notes:
 
 **Rink**
 
-- Flat oval track, 40.8 m x 18.8 m outer footprint. 22 m straights, 14 m centerline
-  curve diameter, 4.8 m skating lane. Counter-clockwise travel.
-- The white line is the pivot/start line. The gold line 2 m behind it is the jammer line.
+- WFTDA flat track in feet: 88 ft x 53 ft track footprint (35 ft straights, 12.5 ft
+  inner radius, 26.5 ft outer radius, 14 ft lane), plus a 10 ft officials lane
+  (108 ft x 73 ft padded footprint). Centerline length is about 192.5 ft.
+  Counter-clockwise travel. The rink sits on a raised platform with a 2.5 ft lip
+  over a floor slab for visible height in the isometric view.
+- The white line is the pivot/start line. The gold line 30 ft behind it is the jammer line.
+- Player movement is camera-relative: the move vector is built from the camera's
+  up and right axes flattened on the rink, so W always moves toward screen top.
+- A tutorial overlay opens on first Play (or from the `TUTORIAL` button / `T` key).
+  It pauses the game, shows 6 click-through steps with diagrams, and can be skipped.
+  The `DerbyTutorialSeen` PlayerPrefs flag stops it from opening again.
 - All skaters are clamped inside the track edges. There are no out-of-bounds penalties
   in this slice.
 
@@ -169,6 +181,7 @@ Notes:
 Assets/
   Editor/
     DerbyEditorMenu.cs         Menu: Derby > Create Playable Scene / Open Playable Scene
+    DerbySliceChecks.cs        Menu: Derby > Run Slice Checks; batch-mode checks for track, controls, scoring, camera
   Scripts/
     Core/
       DerbyTypes.cs            Enums, input struct, all tuning constants, colors
@@ -196,6 +209,22 @@ If the scene has no `DerbyGame`, it creates one. `DerbyGame.Awake` then builds t
 light, rink mesh, start lines, ten skaters, play links and HUD in code. The editor menu
 only saves a scene with a `DerbyGame` object so the scene appears in Build Settings and
 can be opened directly.
+
+## Pass 2 changes
+
+- Camera-relative player movement (`DerbyControls` in `DerbyTypes.cs`, direct move
+  mode in `Skater.cs`). AI skaters keep the steering model.
+- True isometric orthographic camera (yaw 45, pitch 35) with fit-to-rink framing.
+- WFTDA track scale in feet and all gameplay tuning, AI lanes, plays, pack and
+  camera fit rescaled with it.
+- Raised rink platform, lip wall, officials lane, floor slab, shadows.
+- Skaters have a disabled `SpriteBillboard` quad under the `Skater` object;
+  `Skater.SetSpriteBillboard(true)` hides the capsule body and shows the quad,
+  which faces the camera every frame.
+- Tutorial overlay with 6 steps, diagrams, Skip, Next/Back and a saved flag.
+- `DerbySliceChecks` (`Derby > Run Slice Checks` or Unity batch mode) checks
+  track dimensions, projection, start positions, camera-relative math, scoring
+  math, camera fit and tutorial content. Batch run passed 360 checks.
 
 ## What was and was not tested
 
